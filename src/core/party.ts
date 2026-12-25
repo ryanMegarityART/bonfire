@@ -87,7 +87,9 @@ export type PartyCommand =
   | { type: "pause"; paused: boolean }
   /** `itemId` is the song the caller saw playing: if it has already moved on, nothing happens. */
   | { type: "advance"; itemId: string; reason: AdvanceReason }
-  | { type: "remove"; itemId: string };
+  | { type: "remove"; itemId: string }
+  /** Takes a guest out of the party, with their waiting songs and votes. */
+  | { type: "remove-guest"; memberId: string };
 
 /** A new party with its host as the only member. */
 export function newParty(code: string, hostId: string): Party {
@@ -140,6 +142,46 @@ export function join(party: Party, memberId: string, name: string): Party {
   return { ...party, joined, members: [...party.members, member] };
 }
 
+/**
+ * `party` without this guest, their waiting songs and their votes; a song of theirs that is already playing
+ * plays on. Returns `party` itself for the host, who cannot be removed, and for ids that are not in it.
+ */
+export function withoutGuest(party: Party, memberId: string): Party {
+  if (memberId === party.hostId) return party;
+  const members = party.members.filter((m) => m.id !== memberId);
+  if (members.length === party.members.length) return party;
+  return {
+    ...party,
+    members,
+    queue: party.queue
+      .filter((item) => item.addedBy !== memberId)
+      .map((item) =>
+        item.votes[memberId] ? withVote(item, memberId, 0) : item,
+      ),
+  };
+}
+
+/** Guests with no song playing or waiting and no votes: nothing is lost if one gives up their seat. */
+export function guestsWithoutSongsOrVotes(party: Party): Member[] {
+  const songs = party.current ? [party.current, ...party.queue] : party.queue;
+  return party.members.filter(
+    ({ id }) =>
+      id !== party.hostId &&
+      !songs.some((item) => item.addedBy === id) &&
+      !party.queue.some((item) => item.votes[id]),
+  );
+}
+
+/** Whether nothing has happened in this party yet: nobody joined, no songs, not started. */
+export function isUnused(party: Party): boolean {
+  return (
+    party.joined === 0 &&
+    party.queue.length === 0 &&
+    !party.current &&
+    !party.started
+  );
+}
+
 /** The member with this id; throws "not-in-room" otherwise. */
 export function requireMember(party: Party, memberId: string | null): Member {
   const member = party.members.find((m) => m.id === memberId);
@@ -147,7 +189,8 @@ export function requireMember(party: Party, memberId: string | null): Member {
   return member;
 }
 
-function requireHost(party: Party, memberId: string | null): void {
+/** Throws "not-host" (or "not-in-room") unless `memberId` is the host. */
+export function requireHost(party: Party, memberId: string | null): void {
   if (requireMember(party, memberId).id !== party.hostId)
     throw new PartyError("not-host", "Only the host can do that.");
 }
@@ -255,6 +298,9 @@ function apply(
       const queue = party.queue.filter((i) => i.id !== command.itemId);
       return queue.length === party.queue.length ? party : { ...party, queue };
     }
+    case "remove-guest":
+      requireHost(party, memberId);
+      return withoutGuest(party, command.memberId);
   }
 }
 
@@ -281,7 +327,15 @@ export interface QueueItemView {
   yours: boolean;
 }
 
-/** What one browser receives. Holds names but no member ids, so nobody learns who the host's id is. */
+/** One guest as the host sees them, with the id `remove-guest` needs. */
+export interface GuestSummary {
+  id: string;
+  name: string;
+  /** How many songs they have waiting. */
+  waiting: number;
+}
+
+/** What one browser receives. Guests get names but no member ids. */
 export interface PartyView {
   code: string;
   /** Goes up with every change; clients poll with it. */
@@ -292,6 +346,8 @@ export interface PartyView {
   you: { name: string; waiting: number } | null;
   /** How many people have joined, not counting the host. */
   guests: number;
+  /** Everyone but the host, in the order they joined. Null unless this browser is the host's. */
+  guestList: GuestSummary[] | null;
   started: boolean;
   paused: boolean;
   current: Pick<QueueItemView, "id" | "track" | "addedBy" | "yours"> | null;
@@ -325,6 +381,16 @@ export function viewFor(
       ? { name: you.name, waiting: waitingCount(party.queue, you.id) }
       : null,
     guests: party.members.length - 1,
+    guestList:
+      you?.id === party.hostId
+        ? party.members
+            .filter((m) => m.id !== party.hostId)
+            .map(({ id, name }) => ({
+              id,
+              name,
+              waiting: waitingCount(party.queue, id),
+            }))
+        : null,
     started: party.started,
     paused: party.paused,
     current: current && {

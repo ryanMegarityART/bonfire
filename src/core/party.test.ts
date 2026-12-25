@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   applyCommand,
+  guestsWithoutSongsOrVotes,
+  isUnused,
   join,
   MAX_MEMBERS,
   MAX_QUEUE,
@@ -245,4 +247,63 @@ describe("viewFor", () => {
     expect(viewFor(p, 3, "host-secret").isHost).toBe(true);
     expect(viewFor(p, 3, null)).toMatchObject({ isHost: false, you: null });
   });
+});
+
+describe("removing a guest", () => {
+  const remove = (memberId: string): PartyCommand => ({
+    type: "remove-guest",
+    memberId,
+  });
+
+  it("takes their waiting songs and votes along, but not the song playing", () => {
+    const p = run(
+      party(),
+      ["a", add("x")],
+      ["h", { type: "start" }],
+      ["a", add("y")],
+      ["b", add("z")],
+      ["a", vote("z", 1)],
+      ["b", vote("z", 1)],
+      ["h", remove("a")],
+    );
+    expect(p.members.map((m) => m.id)).toEqual(["h", "b"]);
+    expect(p.current?.id).toBe("x");
+    expect(p.queue.map((i) => [i.id, i.votes])).toEqual([["z", { b: 1 }]]);
+    expect(viewFor(p, 0, "a").you).toBeNull();
+    expect(() => run(p, ["a", add("w")])).toThrow("Join the party first.");
+  });
+
+  it("is for the host only, and never removes the host", () => {
+    const p = party();
+    expect(() => run(p, ["a", remove("b")])).toThrow("Only the host");
+    expect(run(p, ["h", remove("h")])).toBe(p);
+    expect(run(p, ["h", remove("nobody")])).toBe(p);
+  });
+
+  it("shows the guest list, with ids, to the host alone", () => {
+    const p = run(party(), ["a", add("x")]);
+    expect(viewFor(p, 0, "h").guestList).toEqual([
+      { id: "a", name: "Ada", waiting: 1 },
+      { id: "b", name: "Guest 2", waiting: 0 },
+    ]);
+    expect(viewFor(p, 0, "a").guestList).toBeNull();
+    expect(viewFor(p, 0, null).guestList).toBeNull();
+  });
+});
+
+it("knows which guests have a song or a vote in play", () => {
+  const free = (p: Party) => guestsWithoutSongsOrVotes(p).map((m) => m.id);
+  expect(free(party())).toEqual(["a", "b"]);
+  const p = run(party(), ["a", add("x")]);
+  expect(free(p)).toEqual(["b"]);
+  expect(free(run(p, ["h", { type: "start" }]))).toEqual(["b"]);
+  expect(free(run(p, ["b", vote("x", -1)]))).toEqual([]);
+});
+
+it("calls a party unused until someone joins, adds a song or starts it", () => {
+  const fresh = newParty("BCDFGH", "h");
+  expect(isUnused(fresh)).toBe(true);
+  expect(isUnused(join(fresh, "a", ""))).toBe(false);
+  expect(isUnused(run(fresh, ["h", add("x")]))).toBe(false);
+  expect(isUnused(run(fresh, ["h", { type: "start" }]))).toBe(false);
 });

@@ -1,22 +1,26 @@
 import {
   applyCommand,
   checkCanAdd,
+  guestsWithoutSongsOrVotes,
   join,
+  MAX_MEMBERS,
   newParty,
+  requireHost,
   requireMember,
   viewFor,
+  withoutGuest,
   type LookupFailure,
   type Party,
   type PartyCommand,
   type PartyView,
   type ProviderRegistry,
   type Rng,
-  type SearchProvider,
   type Track,
 } from "@/core";
 import { generateRoomCode } from "@/lib/room-code";
 import { ROOM_IDLE_LIMIT_MS } from "./cleanup";
 import { ApiError } from "./errors";
+import type { SongSearch } from "./song-search";
 import type { PartyStore } from "./store";
 
 /** What the API sends a browser: its view of the party, plus facts about the server. */
@@ -25,15 +29,19 @@ export interface RoomView extends PartyView {
   canSearch: boolean;
 }
 
-/** The commands a browser sends as they are; adding a song goes through `addLink`. */
-export type ClientCommand = Exclude<PartyCommand, { type: "add" }>;
+/**
+ * The commands a browser sends as they are; adding a song goes through `addLink`. `end` is the host ending
+ * the party, which deletes it.
+ */
+export type ClientCommand =
+  Exclude<PartyCommand, { type: "add" }> | { type: "end" };
 
 /** Everything the service needs from outside, injected so tests can fake it. */
 export interface ServiceDeps {
   store: PartyStore;
   providers: ProviderRegistry;
   /** Null when there is no API key: search is off and its box hidden. */
-  search: SearchProvider | null;
+  search: SongSearch | null;
   rng: Rng;
   now: () => number;
   /** Unguessable ids for members and queue items; they must not contain dots (see seat-token.ts). */
@@ -51,10 +59,16 @@ export interface ServiceDeps {
 export const MAX_ROOMS = 200;
 
 /**
- * At the cap, a new party replaces the stalest one unchanged for at least this long. When every party is
- * more recent, creating is refused, so a flood of new parties cannot end one that is going.
+ * At the cap, a new party takes the place of the stalest one that was never used and that nobody has had
+ * open for this long. A party with guests or songs always keeps its full 48 hours.
  */
-export const EVICTABLE_AFTER_MS = 4 * 60 * 60 * 1000;
+export const UNUSED_LIMIT_MS = 30 * 60 * 1000;
+
+/** In a full party, a guest with no songs or votes gives up their seat after this long without polling. */
+export const SEAT_IDLE_MS = 5 * 60 * 1000;
+
+/** How often a member's polls are written down: often enough for SEAT_IDLE_MS, without a write per poll. */
+export const MARK_SEEN_EVERY_MS = 60 * 1000;
 
 /** How often a save is retried when another phone changed the party at the same moment. */
 export const MAX_ATTEMPTS = 12;
@@ -106,17 +120,19 @@ export interface RoomService {
     memberId: string | null,
     link: string,
   ): Promise<RoomView>;
-  /** Songs matching `query`, for members of the party only. */
+  /** Songs matching `query`, for members of the party only. `address` is the caller's hashed address. */
   search(
     code: string,
     memberId: string | null,
     query: string,
+    address: string | null,
   ): Promise<Track[]>;
+  /** Applies a command; null when it ended the party, so there is nothing left to show. */
   command(
     code: string,
     memberId: string | null,
     command: ClientCommand,
-  ): Promise<RoomView>;
+  ): Promise<RoomView | null>;
 }
 
 /** Builds the service. */
@@ -151,14 +167,14 @@ export function createRoomService(deps: ServiceDeps): RoomService {
   /** Loads, changes and saves the party, trying again when someone else saved first. */
   async function update(
     code: string,
-    change: (party: Party) => Party,
+    change: (party: Party) => Party | Promise<Party>,
   ): Promise<{ party: Party; version: number }> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       // Backs off up to 250 ms, with jitter so phones that clashed once do not clash in step.
       if (attempt > 0)
         await sleep(Math.min(250, 10 * 2 ** attempt) * (0.5 + Math.random()));
       const { party, version } = await load(code);
-      const next = change(party);
+      const next = await change(party);
       if (next === party) return { party, version };
       const saved = await store.save(version, next);
       if (saved !== null) return { party: next, version: saved };
@@ -169,13 +185,65 @@ export function createRoomService(deps: ServiceDeps): RoomService {
   async function makeSpace(): Promise<void> {
     const over = (await store.count()) - (deps.maxRooms ?? MAX_ROOMS) + 1;
     if (over <= 0) return;
-    const idle = new Date(now() - EVICTABLE_AFTER_MS);
-    if ((await store.deleteIdle(idle, over)) < over)
+    const unusedSince = new Date(now() - UNUSED_LIMIT_MS);
+    if ((await store.deleteUnused(unusedSince, over)) < over)
       throw new ApiError(
         503,
         "too-many-rooms",
         "There are too many parties going right now. Try again later.",
       );
+  }
+
+  const markedAt = new Map<string, number>();
+
+  /** Notes that this member's browser is here. Never fails the request it is part of. */
+  async function markSeen(code: string, memberId: string): Promise<void> {
+    const key = `${code}.${memberId}`;
+    const t = now();
+    if (t - (markedAt.get(key) ?? -Infinity) < MARK_SEEN_EVERY_MS) return;
+    markedAt.set(key, t);
+    // Keep the map from growing without bound: drop entries that no longer save a write.
+    if (markedAt.size > 10_000)
+      for (const [k, at] of markedAt)
+        if (t - at >= MARK_SEEN_EVERY_MS) markedAt.delete(k);
+    try {
+      // Awaited: a serverless function may be frozen as soon as it has answered.
+      await store.markSeen(code, [memberId], new Date(t));
+    } catch (error) {
+      markedAt.delete(key);
+      console.error(`could not note who is in party ${code}:`, error);
+    }
+  }
+
+  /**
+   * A full party with one seat freed, if a guest without songs or votes has been away long enough. Never
+   * throws: when it cannot tell who is away, everyone stays and the party is simply full.
+   */
+  async function freeSeat(party: Party): Promise<Party> {
+    const candidates = guestsWithoutSongsOrVotes(party);
+    let seen: Map<string, Date>;
+    try {
+      seen = await store.lastSeen(party.code);
+    } catch (error) {
+      console.error(`could not look up who is in party ${party.code}:`, error);
+      return party;
+    }
+    // Nothing known about them (they joined before this was recorded): their time starts now.
+    const unknown = candidates.filter(({ id }) => !seen.has(id));
+    await store
+      .markSeen(
+        party.code,
+        unknown.map(({ id }) => id),
+        new Date(now()),
+      )
+      .catch((error: unknown) =>
+        console.error(`could not note who is in party ${party.code}:`, error),
+      );
+    const [longestAway] = candidates
+      .map(({ id }) => ({ id, at: seen.get(id)?.getTime() ?? Infinity }))
+      .filter(({ at }) => at < now() - SEAT_IDLE_MS)
+      .sort((a, b) => a.at - b.at);
+    return longestAway ? withoutGuest(party, longestAway.id) : party;
   }
 
   return {
@@ -202,17 +270,20 @@ export function createRoomService(deps: ServiceDeps): RoomService {
       let admitted = false;
       let seat = memberId;
       const newcomerId = newId();
-      const { party, version } = await update(code, (p) => {
+      const { party, version } = await update(code, async (p) => {
         if (p.members.some((m) => m.id === memberId)) return p;
         if (!admitted) admit();
         admitted = true;
         seat = newcomerId;
-        return join(p, newcomerId, name);
+        const full = p.members.length >= MAX_MEMBERS;
+        return join(full ? await freeSeat(p) : p, newcomerId, name);
       });
+      await markSeen(code, seat!);
       return { memberId: seat!, view: view(party, version, seat) };
     },
 
     async view(code, memberId, since) {
+      if (memberId) await markSeen(code, memberId);
       if (
         since !== undefined &&
         (await store.version(code, expiredBefore())) === since
@@ -248,7 +319,7 @@ export function createRoomService(deps: ServiceDeps): RoomService {
       return view(saved.party, saved.version, memberId);
     },
 
-    async search(code, memberId, query) {
+    async search(code, memberId, query, address) {
       const text = query.trim();
       if (!deps.search)
         throw new ApiError(
@@ -264,8 +335,9 @@ export function createRoomService(deps: ServiceDeps): RoomService {
         );
       requireMember((await load(code)).party, memberId);
       try {
-        return await deps.search.search(text);
+        return await deps.search.search(text, { code, address });
       } catch (error) {
+        if (error instanceof ApiError) throw error;
         console.error("song search failed:", error);
         throw new ApiError(
           502,
@@ -276,6 +348,11 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     },
 
     async command(code, memberId, command) {
+      if (command.type === "end") {
+        requireHost((await load(code)).party, memberId);
+        await store.delete(code);
+        return null;
+      }
       const { party, version } = await update(code, (p) =>
         applyCommand(p, memberId, command, now()),
       );

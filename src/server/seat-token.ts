@@ -12,7 +12,7 @@ export const SEAT_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7;
 /**
  * Reads the signing secret from BONFIRE_SESSION_SECRET. Fails closed: without
  * it, a fixed dev secret is used only in explicit local development (`isLocalDev`:
- * BONFIRE_DEV=1, or NODE_ENV=development outside Vercel); anywhere else this
+ * BONFIRE_DEV=1 or NODE_ENV=development, never on Vercel); anywhere else this
  * throws so forged tokens are impossible.
  */
 export function sessionSecret(env: EnvVars = process.env): string {

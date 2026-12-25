@@ -1,12 +1,17 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
-import { LoadingScreen, MessageScreen } from "@/components/room/message-screen";
+import { useCallback, useEffect, useState } from "react";
+import {
+  LoadingScreen,
+  MessageScreen,
+  PartyOver,
+} from "@/components/room/message-screen";
 import { useRoom } from "@/components/room/use-room";
 import { roomApi } from "@/lib/api";
 import { rememberParty } from "@/lib/last-party";
 import { HostView } from "./host-view";
 import { usePlayback } from "./use-playback";
+import { usePlayerClaim } from "./use-player-claim";
 import { useWakeLock } from "./use-wake-lock";
 
 /** /host/:code: the screen that plays the music. Reloading it carries on where the party was. */
@@ -22,7 +27,13 @@ export function HostScreen({ code }: { code: string }) {
   );
   useWakeLock(isHost);
 
-  const gone = error !== null;
+  const { here, takeOver } = usePlayerClaim(
+    code,
+    isHost && Boolean(view?.started),
+  );
+  const [ended, setEnded] = useState(false);
+
+  const gone = ended || error !== null;
   useEffect(() => {
     if (gone) rememberParty(null);
     else if (isHost) rememberParty({ code, isHost: true });
@@ -33,6 +44,8 @@ export function HostScreen({ code }: { code: string }) {
     [code],
   );
 
+  // Ended here or in another tab, or it had been left alone for too long.
+  if (ended || (error && view)) return <PartyOver />;
   if (error)
     return (
       <MessageScreen title="No party here">
@@ -56,12 +69,13 @@ export function HostScreen({ code }: { code: string }) {
     <HostView
       view={view}
       offline={offline}
-      status={status}
+      status={here ? status : { kind: "idle" }}
       player={
         view.started ? (
           // YouTube's minimum is 200x200, which 16:9 would miss on a narrow phone.
           <div
-            ref={attach}
+            // Empty until it is known that no other tab is playing.
+            ref={here ? attach : undefined}
             data-testid="player"
             className="aspect-video min-h-52 w-full overflow-hidden rounded-xl bg-black"
           />
@@ -72,6 +86,12 @@ export function HostScreen({ code }: { code: string }) {
       search={search}
       onStart={() => send({ type: "start" })}
       onTapToPlay={tapToPlay}
+      onTakeOver={view.started && here === false ? takeOver : null}
+      onEnd={async () => {
+        const problem = await send({ type: "end" });
+        if (!problem) setEnded(true);
+        return problem;
+      }}
     />
   );
 }

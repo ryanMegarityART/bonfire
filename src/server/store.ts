@@ -1,4 +1,4 @@
-import type { Party } from "@/core";
+import { isUnused, type Party } from "@/core";
 
 /** A stored party, its optimistic-concurrency version (every save adds one) and its last change. */
 export interface StoredParty {
@@ -21,13 +21,25 @@ export interface PartyStore {
   save(expectedVersion: number, party: Party): Promise<number | null>;
   /** How many parties are stored. */
   count(): Promise<number>;
-  /** Deletes parties not changed since `before`, stalest first, at most `limit`; returns how many. */
-  deleteIdle(before: Date, limit?: number): Promise<number>;
+  /** Deletes one party; nothing happens when it is already gone. */
+  delete(code: string): Promise<void>;
+  /** Deletes parties not changed since `before`; returns how many. */
+  deleteIdle(before: Date): Promise<number>;
+  /**
+   * Deletes at most `limit` parties that were never used (`isUnused`) and have neither changed nor been
+   * looked at by a member since `before`, stalest first; returns how many.
+   */
+  deleteUnused(before: Date, limit: number): Promise<number>;
+  /** Records that these members' browsers were here at `at`. Skips ids that are not in the party (any more). */
+  markSeen(code: string, memberIds: string[], at: Date): Promise<void>;
+  /** When each member was last seen, by member id; members never marked are missing. */
+  lastSeen(code: string): Promise<Map<string, Date>>;
 }
 
 /** In-memory PartyStore. Copies in and out, so callers cannot change stored state by accident. */
 export class MemoryStore implements PartyStore {
   private readonly rows = new Map<string, StoredParty>();
+  private readonly seen = new Map<string, Map<string, Date>>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -57,13 +69,42 @@ export class MemoryStore implements PartyStore {
     return this.rows.size;
   }
 
-  async deleteIdle(before: Date, limit = Infinity) {
-    const idle = [...this.rows]
-      .filter(([, row]) => row.updatedAt < before)
+  async delete(code: string) {
+    this.rows.delete(code);
+    this.seen.delete(code);
+  }
+
+  async deleteIdle(before: Date) {
+    const idle = [...this.rows].filter(([, row]) => row.updatedAt < before);
+    for (const [code] of idle) await this.delete(code);
+    return idle.length;
+  }
+
+  async deleteUnused(before: Date, limit: number) {
+    const seenSince = (code: string) =>
+      [...(this.seen.get(code)?.values() ?? [])].some((at) => at >= before);
+    const unused = [...this.rows]
+      .filter(
+        ([code, row]) =>
+          row.updatedAt < before && isUnused(row.party) && !seenSince(code),
+      )
       .sort(([, a], [, b]) => a.updatedAt.getTime() - b.updatedAt.getTime())
       .slice(0, limit);
-    for (const [code] of idle) this.rows.delete(code);
-    return idle.length;
+    for (const [code] of unused) await this.delete(code);
+    return unused.length;
+  }
+
+  async markSeen(code: string, memberIds: string[], at: Date) {
+    const members = this.rows.get(code)?.party.members;
+    if (!members) return;
+    const seen = this.seen.get(code) ?? new Map<string, Date>();
+    for (const id of memberIds)
+      if (members.some((m) => m.id === id)) seen.set(id, at);
+    this.seen.set(code, seen);
+  }
+
+  async lastSeen(code: string) {
+    return new Map(this.seen.get(code));
   }
 
   private put(party: Party, version: number) {

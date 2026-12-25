@@ -32,7 +32,7 @@ function unescapeHtml(text: string): string {
 
 /**
  * Search through the official YouTube Data API: embeddable music videos only. Each search costs 100 of
- * the key's 10,000 free daily units, so wrap it in `cachedSearch`. Throws when YouTube refuses or fails.
+ * the key's 10,000 free daily units, so it is only called through `createSongSearch`. Throws when YouTube refuses or fails.
  */
 export function createYouTubeSearch(
   apiKey: string,

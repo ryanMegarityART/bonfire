@@ -10,9 +10,9 @@ export const POLL_MS = 2_500;
 /** The party as this browser sees it, kept fresh by polling. */
 export interface RoomState {
   view: RoomView | null;
-  /** The party cannot be shown, e.g. there is none with this code. */
+  /** The server says there is no such party (any more). Never set for a fault that may pass. */
   error: RoomApiError | null;
-  /** The connection is failing; the last view stays on screen. */
+  /** The connection or the server is failing; the last view stays on screen. */
   offline: boolean;
   /** These resolve to a message for the person, or null when it worked. */
   send(command: ClientCommand): Promise<string | null>;
@@ -58,12 +58,11 @@ export function useRoom(
         if (!stopped) accept(next);
       } catch (e) {
         if (stopped) return;
-        // "Slow down" and server trouble pass; anything else the server said is final.
+        // Only the party API's own 404 is final. Everything else may pass, so keep asking.
         if (
           e instanceof RoomApiError &&
-          e.status >= 400 &&
-          e.status < 500 &&
-          e.status !== 429
+          e.status === 404 &&
+          e.code === "no-room"
         ) {
           gone = true;
           setError(e);
@@ -86,7 +85,7 @@ export function useRoom(
   }, [code, whileHidden, accept]);
 
   const run = useCallback(
-    async (work: () => Promise<RoomView>) => {
+    async (work: () => Promise<RoomView | null>) => {
       try {
         accept(await work());
         return null;
