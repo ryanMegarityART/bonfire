@@ -1,0 +1,9 @@
+.next
+node_modules
+package-lock.json
+next-env.d.ts
+drizzle/meta
+.github/workflows/ci.yml
+.next-e2e
+test-results
+docs/research

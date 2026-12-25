@@ -1,7 +1,76 @@
 # Bonfire
 
-<img src="/frontend/public/bonfire_logo.png" alt="Bonfire Logo" width="200">
+<img src="public/bonfire_logo.png" alt="Bonfire logo" width="200">
 
-Party rooms for queuing music using streaming platforms.
+Party rooms: one screen plays the music, and everyone adds songs and votes from their own phone. No
+accounts and no app.
 
-Initially supporting youtube music and potentially expanding for support with other platforms.
+1. On the laptop or TV with the speakers, open Bonfire and press **Start a party**.
+2. Guests scan the QR code (or type the 6-letter code) and paste YouTube links.
+3. Press **Start the music**. Votes decide what plays next: highest score first, then oldest.
+
+Good to know for the host: keep the party page open and in front. Songs play in YouTube's own visible
+player, adverts included; YouTube Premium does not remove them from embedded players. After a reload the
+song carries on where it was, though some browsers want one tap on **Turn the sound on**. Only the browser
+that started the party can control it, so do not clear its cookies.
+
+## How it fits together
+
+- [`src/core`](src/core/README.md): the party rules, framework-free (bmXr will reuse it)
+- [`src/player`](src/player/README.md): keeps the YouTube player in step with the party
+- `src/server`: the party API: stores (Postgres, or memory in development), signed HttpOnly seat cookies,
+  rate limits, YouTube lookups, daily cleanup. Each change saves the whole party with a version number;
+  browsers poll every 2.5 seconds and get an empty 204 when nothing is new
+- `src/components`: the host screen, the guest's phone and the home page; `/qa/<screen>` shows them with
+  made-up parties (not served in production)
+
+Limits: 5 waiting songs per guest (none for the host), 100 songs and 100 people per party, 200 parties at
+once. A party untouched for 48 hours has expired. The per-address and per-guest rate limits are counted in
+each server's memory, so on Vercel they damp bursts rather than enforce a total.
+
+```sh
+npm ci
+npm run dev           # parties in memory when DATABASE_URL is not set
+factory preview up    # on this worktree's branch database
+npm run check         # lint, format, types, unit tests
+npm run test:e2e      # a host and two guests in a real browser, with YouTube faked
+```
+
+## Environment
+
+| Variable                 | Where      | Purpose                                                                    |
+| ------------------------ | ---------- | -------------------------------------------------------------------------- |
+| `DATABASE_URL`           | Production | Transaction pooler (port 6543), set by `factory db provision`              |
+| `DIRECT_URL`             | Production | Session pooler (port 5432) for migrations, set by `factory db provision`   |
+| `BONFIRE_SESSION_SECRET` | Production | Signs the seat cookies, the host's included: a long random string          |
+| `CRON_SECRET`            | Production | Lets Vercel's daily cron delete expired parties: another random string     |
+| `YOUTUBE_API_KEY`        | Optional   | Turns on search (YouTube Data API v3). Without it the search box is hidden |
+| `GITHUB_TOKEN`           | Preview    | Lets the Vercel ignore step read PR labels                                 |
+| `BONFIRE_FAKE_YOUTUBE`   | Tests only | `1` fakes YouTube lookups; ignored outside local development               |
+| `BONFIRE_DEV`            | Never set  | `1` forces development mode (known cookie secret): never on a real server  |
+
+## Going live
+
+From the main checkout:
+
+```sh
+# 1. The Vercel project. Set nothing else by hand: vercel.json has the framework, region and cron.
+vercel project add bonfire
+vercel link --yes --project bonfire
+vercel git connect
+
+# 2. The database role and schemas (bonfire, bonfire_meta) on the shared project, and both database URLs.
+factory db provision bonfire --vercel-project bonfire
+
+# 3. The two secrets, generated and sent without being shown.
+openssl rand -base64 48 | tr -d '\n' | vercel env add BONFIRE_SESSION_SECRET production
+openssl rand -base64 48 | tr -d '\n' | vercel env add CRON_SECRET production
+
+# 4. Deploy. The build runs the migrations first; if they fail, nothing goes live.
+vercel --prod
+```
+
+Then check: start a party, join from a phone on mobile data, add a song, let it play to its end.
+
+Search, later: create a YouTube Data API v3 key in Google Cloud, restrict it to that API, add it with
+`vercel env add YOUTUBE_API_KEY production` and redeploy. The free quota is about 100 searches a day.

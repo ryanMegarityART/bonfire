@@ -1,0 +1,88 @@
+import type { QueueItemView, Track, Vote } from "@/core";
+import type { RoomView } from "@/server/service";
+
+const track = (id: string, title: string, artist: string): Track => ({
+  provider: "youtube",
+  id,
+  title,
+  artist,
+  artworkUrl: null,
+});
+
+const item = (
+  id: string,
+  title: string,
+  artist: string,
+  addedBy: string,
+  score: number,
+  yourVote: Vote | 0 = 0,
+  yours = false,
+): QueueItemView => ({
+  id,
+  track: track(id, title, artist),
+  addedBy,
+  score,
+  yourVote,
+  yours,
+});
+
+const QUEUE = [
+  item(
+    "q1",
+    "Sparks Over the Lake (Official Video)",
+    "The Night Swims",
+    "Ada",
+    5,
+    1,
+  ),
+  item("q2", "Marshmallow Weather", "Kindling", "Guest 4", 3),
+  item(
+    "q3",
+    "Everybody Knows the Words to This One Except Me, Live at the Old Boathouse (Remastered)",
+    "Long Title and the Overflows",
+    "Ben",
+    1,
+    0,
+    true,
+  ),
+  item("q4", "Low Tide", "Marisol Vega", "Chloe", 0),
+  item("q5", "Accordion Hour", "Uncle Pete", "Guest 7", -2, -1),
+];
+
+const party: RoomView = {
+  code: "KTBMRW",
+  version: 12,
+  isHost: false,
+  you: { name: "Ben", waiting: 1 },
+  guests: 9,
+  started: true,
+  paused: false,
+  current: item("q0", "Smoke Signals", "Copper & Pine", "Ada", 0),
+  queue: QUEUE,
+  notice: null,
+  canSearch: false,
+};
+
+const host = { isHost: true, you: { name: "Host", waiting: 0 } };
+
+/** Made-up parties for /qa/<screen>. */
+export const FIXTURES: Record<
+  string,
+  { screen: "host" | "guest" | "join"; view: RoomView }
+> = {
+  host: { screen: "host", view: { ...party, ...host } },
+  "host-start": {
+    screen: "host",
+    view: { ...party, ...host, started: false, current: null },
+  },
+  "host-empty": {
+    screen: "host",
+    view: { ...party, ...host, current: null, queue: [], guests: 0 },
+  },
+  join: { screen: "join", view: { ...party, you: null } },
+  guest: { screen: "guest", view: party },
+  "guest-empty": {
+    screen: "guest",
+    view: { ...party, started: false, current: null, queue: [] },
+  },
+};

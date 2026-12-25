@@ -1,0 +1,92 @@
+# factory-lefthook v3 (keep this line: `factory project check` reads it)
+# Factory standard git hooks for a project. Copy to lefthook.yml, adjust the globs and commands.
+# The deps job runs `npm ci` only when node_modules is stale against package-lock.json (never
+# `npm install`, which rewrites the lockfile) with `--ignore-scripts`: dependency install scripts do not
+# run, so a dependency that needs one must be rebuilt by hand (`npm rebuild <pkg>`). Jobs run in order: deps first, then the checks in parallel.
+# It needs the `factory` CLI on PATH and fails with instructions when it is missing, except in a Claude Code
+# cloud container (CLAUDE_CODE_REMOTE=true), which has no CLI: there it does the same lockfile check inline
+# and runs `npm ci --ignore-scripts` when stale. Never skip a job (LEFTHOOK_EXCLUDE, LEFTHOOK=0, --no-verify).
+# Cloud containers ship Chromium at /opt/pw-browsers/chromium: an e2e job that takes a browser path (e.g.
+# E2E_CHROMIUM) should default to it when CLAUDE_CODE_REMOTE=true.
+pre-commit:
+  jobs:
+    - name: deps
+      run: |
+        if command -v factory >/dev/null; then
+          factory deps ensure
+        elif [ "$CLAUDE_CODE_REMOTE" = true ]; then
+          # A Claude Code cloud container: no factory CLI, so the same lockfile check inline.
+          node -e '
+            const fs = require("fs");
+            if (!fs.existsSync("package-lock.json")) process.exit(0);
+            const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")).packages || {}; } catch { return undefined; } };
+            const want = read("package-lock.json"), have = read("node_modules/.package-lock.json");
+            if (!want || !have) { console.log("deps: node_modules has no valid install record"); process.exit(1); }
+            for (const [key, meta] of Object.entries(want)) {
+              if (!key.startsWith("node_modules/") || meta.link) continue;
+              if ((meta.optional || meta.os || meta.cpu) && !have[key]) continue;
+              const top = !key.slice(13).includes("node_modules/");
+              if (have[key]?.version !== meta.version || (top && !fs.existsSync(key))) {
+                console.log("deps: " + key.slice(key.lastIndexOf("node_modules/") + 13) + " is stale or missing");
+                process.exit(1);
+              }
+            }
+            console.log("deps: node_modules is fresh");
+          ' || npm ci --ignore-scripts
+        else
+          echo "ERROR: the factory CLI is not on PATH, so node_modules cannot be checked for staleness." >&2
+          echo "       Run ./install.sh in ~/Work/factory (it links ~/.local/bin/factory) and make sure" >&2
+          echo "       ~/.local/bin is on PATH, then retry. To bypass knowingly, fix the cause: do not use --no-verify." >&2
+          exit 1
+        fi
+    - group:
+        parallel: true
+        jobs:
+          - name: lint
+            glob: "*.{ts,tsx,js,mjs}"
+            run: npx eslint --max-warnings=0 --no-warn-ignored {staged_files}
+          - name: format
+            glob: "*.{ts,tsx,js,mjs,json,md,yml,yaml}"
+            run: npx prettier --check {staged_files}
+          - name: typecheck
+            glob: "*.{ts,tsx}"
+            run: npm run --silent typecheck
+pre-push:
+  jobs:
+    - name: deps
+      run: |
+        if command -v factory >/dev/null; then
+          factory deps ensure
+        elif [ "$CLAUDE_CODE_REMOTE" = true ]; then
+          # A Claude Code cloud container: no factory CLI, so the same lockfile check inline.
+          node -e '
+            const fs = require("fs");
+            if (!fs.existsSync("package-lock.json")) process.exit(0);
+            const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")).packages || {}; } catch { return undefined; } };
+            const want = read("package-lock.json"), have = read("node_modules/.package-lock.json");
+            if (!want || !have) { console.log("deps: node_modules has no valid install record"); process.exit(1); }
+            for (const [key, meta] of Object.entries(want)) {
+              if (!key.startsWith("node_modules/") || meta.link) continue;
+              if ((meta.optional || meta.os || meta.cpu) && !have[key]) continue;
+              const top = !key.slice(13).includes("node_modules/");
+              if (have[key]?.version !== meta.version || (top && !fs.existsSync(key))) {
+                console.log("deps: " + key.slice(key.lastIndexOf("node_modules/") + 13) + " is stale or missing");
+                process.exit(1);
+              }
+            }
+            console.log("deps: node_modules is fresh");
+          ' || npm ci --ignore-scripts
+        else
+          echo "ERROR: the factory CLI is not on PATH, so node_modules cannot be checked for staleness." >&2
+          echo "       Run ./install.sh in ~/Work/factory (it links ~/.local/bin/factory) and make sure" >&2
+          echo "       ~/.local/bin is on PATH, then retry. To bypass knowingly, fix the cause: do not use --no-verify." >&2
+          exit 1
+        fi
+    # Git exports GIT_DIR and friends to hooks; a test that runs git in a temp dir would then write into
+    # this repo. Prefix every command that runs tests (e2e, smoke, ...) like this one.
+    - name: test
+      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR npm test
+    # A host and guests at a whole party in a real browser; only when the app or e2e changed.
+    - name: e2e
+      glob: "{src/**,e2e/**,playwright.config.ts}"
+      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR npm run test:e2e

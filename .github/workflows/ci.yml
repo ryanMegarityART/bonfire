@@ -1,0 +1,43 @@
+# factory-ci: public
+# Copy to .github/workflows/ci.yml in a PUBLIC project repo. Private repos call the factory's
+# shared workflow instead (templates/ci.yml): GitHub does not let a public repo call a reusable
+# workflow stored in a private repo ("workflow file issue"), so this file is a self-contained copy
+# of the same job, with the same budget guards.
+#
+# KEEP IN SYNC WITH .github/workflows/check.yml. packages/project-health/src/ci-drift.test.ts fails
+# when the steps, guards or triggers drift apart. Also needs `npm run check` and a lefthook pre-push.
+name: ci
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  # A weekly safety net on main: catches drift (new dependency versions, a runner image change) between pushes.
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read # @ryanmegarityart/* factory packages from GitHub Packages
+
+jobs:
+  check:
+    # Draft PRs wait: they run once marked ready for review.
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest # Linux minutes cost 1x; macOS is 10x, Windows 2x.
+    timeout-minutes: 15
+    # A newer push to the same PR branch cancels the older run. Main pushes always finish.
+    concurrency:
+      group: check-${{ github.repository }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run check

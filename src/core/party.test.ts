@@ -1,0 +1,248 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyCommand,
+  join,
+  MAX_MEMBERS,
+  MAX_QUEUE,
+  MAX_WAITING_PER_GUEST,
+  newParty,
+  viewFor,
+  type Party,
+  type PartyCommand,
+} from "./party";
+import { testTrack } from "./testing";
+
+const NOW = 1_000;
+
+/** Runs commands in order, each as [member, command]. */
+function run(party: Party, ...steps: [string, PartyCommand][]): Party {
+  return steps.reduce((p, [who, c]) => applyCommand(p, who, c, NOW), party);
+}
+const add = (name: string): PartyCommand => ({
+  type: "add",
+  itemId: name,
+  track: testTrack(name),
+});
+const vote = (itemId: string, v: 1 | -1 | 0): PartyCommand => ({
+  type: "vote",
+  itemId,
+  vote: v,
+});
+const advance = (
+  itemId: string,
+  reason: "ended" | "skipped" | "unplayable" = "ended",
+): PartyCommand => ({ type: "advance", itemId, reason });
+
+/** A party with a host "h" and guests "a" and "b". */
+function party(): Party {
+  return join(join(newParty("BCDFGH", "h"), "a", "Ada"), "b", "");
+}
+const order = (p: Party) => viewFor(p, 0, "a").queue.map((i) => i.id);
+
+describe("ordering", () => {
+  it("plays oldest first when nobody votes", () => {
+    const p = run(party(), ["a", add("x")], ["b", add("y")], ["a", add("z")]);
+    expect(order(p)).toEqual(["x", "y", "z"]);
+  });
+
+  it("puts the highest score first, then the oldest", () => {
+    const p = run(
+      party(),
+      ["a", add("x")],
+      ["b", add("y")],
+      ["a", add("z")],
+      ["a", vote("z", 1)],
+      ["b", vote("y", 1)],
+      ["b", vote("x", -1)],
+    );
+    expect(order(p)).toEqual(["y", "z", "x"]);
+  });
+
+  it("never moves the playing song, whatever the votes", () => {
+    const p = run(
+      party(),
+      ["a", add("x")],
+      ["h", { type: "start" }],
+      ["b", add("y")],
+      ["a", vote("y", 1)],
+      ["b", vote("y", 1)],
+    );
+    expect(p.current?.id).toBe("x");
+    expect(() => run(p, ["a", vote("x", -1)])).toThrow(/left the queue/);
+  });
+});
+
+describe("votes", () => {
+  const p = run(party(), ["a", add("x")]);
+  const score = (q: Party) => viewFor(q, 0, "a").queue[0].score;
+
+  it("counts one vote per person, which they can change or take back", () => {
+    const once = run(p, ["a", vote("x", 1)]);
+    expect(score(once)).toBe(1);
+    expect(run(once, ["a", vote("x", 1)])).toBe(once);
+    expect(score(run(once, ["b", vote("x", 1)]))).toBe(2);
+    expect(score(run(once, ["a", vote("x", -1)]))).toBe(-1);
+    expect(score(run(once, ["a", vote("x", 0)]))).toBe(0);
+  });
+
+  it("shows each person their own vote only", () => {
+    const q = run(p, ["a", vote("x", -1)]);
+    expect(viewFor(q, 0, "a").queue[0].yourVote).toBe(-1);
+    expect(viewFor(q, 0, "b").queue[0].yourVote).toBe(0);
+  });
+
+  it("needs a member", () => {
+    expect(() => run(p, ["stranger", vote("x", 1)])).toThrow(/Join the party/);
+  });
+});
+
+describe("limits", () => {
+  it("lets a guest have only so many songs waiting, until one plays", () => {
+    let p = party();
+    for (let i = 0; i < MAX_WAITING_PER_GUEST; i++)
+      p = run(p, ["a", add(`s${i}`)]);
+    expect(() => run(p, ["a", add("more")])).toThrow(/songs waiting/);
+    expect(run(p, ["b", add("more")]).queue).toHaveLength(
+      MAX_WAITING_PER_GUEST + 1,
+    );
+    p = run(p, ["h", { type: "start" }], ["a", add("more")]);
+    expect(p.queue).toHaveLength(MAX_WAITING_PER_GUEST);
+  });
+
+  it("does not limit the host, except by the size of the queue", () => {
+    let p = party();
+    for (let i = 0; i < MAX_QUEUE; i++) p = run(p, ["h", add(`s${i}`)]);
+    expect(() => run(p, ["h", add("more")])).toThrow(/queue is full/);
+  });
+
+  it("refuses a song that is waiting or playing, and allows it once it has gone", () => {
+    const again: PartyCommand = {
+      type: "add",
+      itemId: "again",
+      track: testTrack("x"),
+    };
+    const waiting = run(party(), ["a", add("x")]);
+    expect(() => run(waiting, ["b", again])).toThrow(/already in the queue/);
+    const playing = run(waiting, ["h", { type: "start" }]);
+    expect(() => run(playing, ["b", again])).toThrow(/playing right now/);
+    const gone = run(playing, ["h", advance("x")]);
+    expect(run(gone, ["b", again]).current?.id).toBe("again");
+  });
+
+  it("caps the number of people", () => {
+    let p = newParty("BCDFGH", "h");
+    for (let i = 1; i < MAX_MEMBERS; i++) p = join(p, `g${i}`, "");
+    expect(() => join(p, "late", "")).toThrow(/full/);
+  });
+});
+
+describe("names", () => {
+  it("numbers guests who give none", () => {
+    expect(party().members.map((m) => m.name)).toEqual([
+      "Host",
+      "Ada",
+      "Guest 2",
+    ]);
+  });
+
+  it("tidies names and refuses unusable ones", () => {
+    const named = (name: string) =>
+      join(newParty("BCDFGH", "h"), "a", name).members[1].name;
+    expect(named("  Zoë   O'Neil ")).toBe("Zoë O'Neil");
+    expect(() => named("x".repeat(21))).toThrow(/at most/);
+    expect(() => named("<b>")).toThrow(/letters/);
+    expect(() => named("HOST")).toThrow(/kept for the host/);
+  });
+});
+
+describe("host-only actions", () => {
+  const p = run(
+    party(),
+    ["a", add("x")],
+    ["a", add("y")],
+    ["h", { type: "start" }],
+  );
+  it.each<PartyCommand>([
+    { type: "start" },
+    { type: "pause", paused: true },
+    advance("x", "skipped"),
+    advance("x"),
+    { type: "remove", itemId: "y" },
+  ])("refuses a guest's $type, and a stranger's", (command) => {
+    expect(() => run(p, ["a", command])).toThrow(/Only the host/);
+    expect(() => run(p, ["stranger", command])).toThrow(/Join the party/);
+  });
+
+  it("lets the host pause, resume and remove", () => {
+    const paused = run(p, ["h", { type: "pause", paused: true }]);
+    expect(paused.paused).toBe(true);
+    expect(run(paused, ["h", { type: "pause", paused: false }]).paused).toBe(
+      false,
+    );
+    expect(run(p, ["h", { type: "remove", itemId: "y" }]).queue).toEqual([]);
+  });
+});
+
+describe("advancing", () => {
+  const p = run(
+    party(),
+    ["a", add("x")],
+    ["a", add("y")],
+    ["b", add("z")],
+    ["h", { type: "start" }],
+  );
+
+  it("waits for the host before playing anything", () => {
+    expect(run(party(), ["a", add("x")]).current).toBeNull();
+    expect(p.current?.id).toBe("x");
+  });
+
+  it("moves one song on, however often the same end is reported", () => {
+    const next = run(p, ["h", advance("x")]);
+    expect(next.current?.id).toBe("y");
+    expect(run(next, ["h", advance("x")])).toBe(next);
+    expect(run(next, ["h", advance("x", "skipped")])).toBe(next);
+  });
+
+  it("starts the next song unpaused", () => {
+    const paused = run(p, ["h", { type: "pause", paused: true }]);
+    expect(run(paused, ["h", advance("x", "skipped")]).paused).toBe(false);
+  });
+
+  it("goes quiet at the end, then plays the next song added", () => {
+    const quiet = run(
+      p,
+      ["h", advance("x")],
+      ["h", advance("y")],
+      ["h", advance("z")],
+    );
+    expect(quiet.current).toBeNull();
+    expect(run(quiet, ["a", add("w")]).current?.id).toBe("w");
+  });
+
+  it("says which song could not be played", () => {
+    expect(run(p, ["h", advance("x", "unplayable")]).notice).toEqual({
+      itemId: "x",
+      kind: "unplayable",
+      title: "Song x",
+      at: NOW,
+    });
+    expect(run(p, ["h", advance("x")]).notice).toBeNull();
+  });
+});
+
+describe("viewFor", () => {
+  it("names people but never sends member ids", () => {
+    const p = run(
+      join(newParty("BCDFGH", "host-secret"), "guest-secret", "Ada"),
+      ["guest-secret", add("x")],
+      ["guest-secret", vote("x", 1)],
+    );
+    const view = viewFor(p, 3, "guest-secret");
+    expect(JSON.stringify(view)).not.toMatch(/secret/);
+    expect(view.queue[0]).toMatchObject({ addedBy: "Ada", yours: true });
+    expect(view).toMatchObject({ isHost: false, guests: 1, version: 3 });
+    expect(viewFor(p, 3, "host-secret").isHost).toBe(true);
+    expect(viewFor(p, 3, null)).toMatchObject({ isHost: false, you: null });
+  });
+});
