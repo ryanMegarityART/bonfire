@@ -1,0 +1,13 @@
+# Bonfire — project notes for agents
+
+- One host screen plays the music; guests add songs and vote from their phones by QR or code, no accounts.
+- Follow ~/Work/factory/standards/engineering.md. This repo is public: no secrets or personal details.
+- YouTube's terms: play only through the official IFrame player on the host page. Never hide, cover or shrink
+  it below 200x200, never touch adverts, no unofficial APIs, no scraping. Fetch only YouTube's oEmbed (and the
+  Data API when `YOUTUBE_API_KEY` is set), never a URL a guest typed.
+- `src/core` stays free of React and Next: bmXr will reuse it. A new music service is a `MusicProvider`
+  registered in `src/server/runtime.ts`, plus a `Player` for the host page.
+- Moving on is idempotent: `advance` names the song it is about, so two tabs or a retry never skip two.
+- Not now: Spotify, Apple Music, a separate TV page, accounts.
+
+@AGENTS.md

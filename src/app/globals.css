@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/*
+ * Bonfire's palette, from the first design and the logo: a dark ground for a dim room, coral for the
+ * one thing to do next, blue for secondary actions and your own choices.
+ */
+
+:root {
+  --background: #121212;
+  --surface: #1e1e1e;
+  --surface-raised: #2d2d2d;
+  --foreground: #f0eeee;
+  --muted-foreground: #b8b3b3;
+  --primary: #ff6b6b;
+  --primary-light: #ff8e8e;
+  --primary-foreground: #210808;
+  /* The first design's #4a90e2, lightened to stay readable as text on the raised surface. */
+  --secondary: #6aa9f0;
+  --danger: #ff9b9b;
+  --border: #3b3838;
+  --radius: 0.75rem;
+  /* Safe areas: every edge-hugging element pads with these (portrait and landscape). */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-light: var(--primary-light);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-danger: var(--danger);
+  --color-border: var(--border);
+  --color-ring: var(--secondary);
+  /* shadcn's token names, so its components fit without restyling. */
+  --color-popover: var(--surface-raised);
+  --color-popover-foreground: var(--foreground);
+  --color-muted: var(--surface-raised);
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.25);
+}
+
+@layer base {
+  html {
+    background: var(--background);
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    line-height: 1.5;
+    caret-color: var(--primary);
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 45%, transparent);
+  }
+  :focus-visible {
+    outline: 3px solid var(--secondary);
+    outline-offset: 3px;
+  }
+  * {
+    scrollbar-color: var(--border) transparent;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    letter-spacing: -0.015em;
+  }
+}
+
+@layer utilities {
+  .safe-x {
+    padding-left: max(1.25rem, var(--safe-left));
+    padding-right: max(1.25rem, var(--safe-right));
+  }
+  .safe-top {
+    padding-top: max(1rem, var(--safe-top));
+  }
+  .safe-bottom {
+    padding-bottom: max(1.5rem, var(--safe-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

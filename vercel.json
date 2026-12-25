@@ -1,0 +1,21 @@
+{
+  "framework": "nextjs",
+  "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
+  "crons": [
+    {
+      "path": "/api/cron/cleanup",
+      "schedule": "23 4 * * *"
+    }
+  ],
+  "regions": ["dub1"],
+  "git": {
+    "deploymentEnabled": {
+      "task/**": false,
+      "fix/**": false,
+      "perf/**": false,
+      "claude/**": false,
+      "agent/**": false,
+      "factory-screenshots": false
+    }
+  }
+}

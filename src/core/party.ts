@@ -1,0 +1,339 @@
+import {
+  hasTrack,
+  inPlayOrder,
+  scoreOf,
+  waitingCount,
+  withVote,
+  type QueueItem,
+  type Vote,
+} from "./queue";
+import type { Track } from "./track";
+
+/*
+ * The rules of a party, as pure functions from one state to the next. No I/O, no clock, no framework:
+ * callers pass in ids and times. A broken rule throws PartyError.
+ */
+
+/** Songs one guest may have waiting at once. The host is not limited, so they can line up a start. */
+export const MAX_WAITING_PER_GUEST = 5;
+/** Songs waiting in one party. */
+export const MAX_QUEUE = 100;
+/** People in one party, host included. */
+export const MAX_MEMBERS = 100;
+/** Longest display name. */
+export const MAX_NAME_LENGTH = 20;
+
+/** Someone in the party: a random id and a display name, no account. */
+export interface Member {
+  id: string;
+  name: string;
+}
+
+/** Why a song stopped being the current one. */
+export type AdvanceReason = "ended" | "skipped" | "unplayable";
+
+/** Something everyone should be told, e.g. that a song could not be played. */
+export interface Notice {
+  /** The item it is about, which also tells one notice from the next. */
+  itemId: string;
+  kind: "unplayable";
+  title: string;
+  /** Epoch ms, server clock. */
+  at: number;
+}
+
+/** A whole party. Stored as one JSON document. */
+export interface Party {
+  code: string;
+  hostId: string;
+  members: Member[];
+  /** How many people have joined, ever: numbers the guests who give no name. */
+  joined: number;
+  /** False until the host presses "Start the music"; until then every song waits and can be voted on. */
+  started: boolean;
+  paused: boolean;
+  current: QueueItem | null;
+  /** Waiting songs in the order they were added; play order comes from `inPlayOrder`. */
+  queue: QueueItem[];
+  notice: Notice | null;
+}
+
+export type PartyErrorCode =
+  | "not-in-room"
+  | "not-host"
+  | "room-full"
+  | "bad-name"
+  | "duplicate"
+  | "too-many-songs"
+  | "queue-full"
+  | "no-song";
+
+/** A rule said no. `message` is written for the person who tapped. */
+export class PartyError extends Error {
+  constructor(
+    readonly code: PartyErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PartyError";
+  }
+}
+
+/** A change someone asks for. `add` carries a track the caller has already looked up. */
+export type PartyCommand =
+  | { type: "add"; itemId: string; track: Track }
+  | { type: "vote"; itemId: string; vote: Vote | 0 }
+  | { type: "start" }
+  | { type: "pause"; paused: boolean }
+  /** `itemId` is the song the caller saw playing: if it has already moved on, nothing happens. */
+  | { type: "advance"; itemId: string; reason: AdvanceReason }
+  | { type: "remove"; itemId: string };
+
+/** A new party with its host as the only member. */
+export function newParty(code: string, hostId: string): Party {
+  return {
+    code,
+    hostId,
+    members: [{ id: hostId, name: "Host" }],
+    joined: 0,
+    started: false,
+    paused: false,
+    current: null,
+    queue: [],
+    notice: null,
+  };
+}
+
+const NAME_PATTERN = /^[\p{L}\p{M}\p{N} '’.-]+$/u;
+
+/** Tidies an optional display name; "" when none was given. Throws PartyError when it cannot be used. */
+export function cleanName(input: string): string {
+  const name = input.trim().replace(/\s+/g, " ");
+  if (!name) return "";
+  if (name.length > MAX_NAME_LENGTH)
+    throw new PartyError(
+      "bad-name",
+      `Names can be at most ${MAX_NAME_LENGTH} characters.`,
+    );
+  if (!NAME_PATTERN.test(name))
+    throw new PartyError(
+      "bad-name",
+      "Use letters, numbers, spaces, apostrophes or hyphens in your name.",
+    );
+  if (name.toLowerCase() === "host")
+    throw new PartyError(
+      "bad-name",
+      "That name is kept for the host. Pick another, or leave it empty.",
+    );
+  return name;
+}
+
+/** Adds a guest, named "Guest 3" and so on when they gave no name. Two guests may share a name. */
+export function join(party: Party, memberId: string, name: string): Party {
+  if (party.members.length >= MAX_MEMBERS)
+    throw new PartyError(
+      "room-full",
+      `This party is full (${MAX_MEMBERS} people).`,
+    );
+  const joined = party.joined + 1;
+  const member = { id: memberId, name: cleanName(name) || `Guest ${joined}` };
+  return { ...party, joined, members: [...party.members, member] };
+}
+
+/** The member with this id; throws "not-in-room" otherwise. */
+export function requireMember(party: Party, memberId: string | null): Member {
+  const member = party.members.find((m) => m.id === memberId);
+  if (!member) throw new PartyError("not-in-room", "Join the party first.");
+  return member;
+}
+
+function requireHost(party: Party, memberId: string | null): void {
+  if (requireMember(party, memberId).id !== party.hostId)
+    throw new PartyError("not-host", "Only the host can do that.");
+}
+
+/** Throws when `memberId` may not add `track` right now; checked before the lookup and again on saving. */
+export function checkCanAdd(
+  party: Party,
+  memberId: string | null,
+  track: Pick<Track, "provider" | "id">,
+): void {
+  const member = requireMember(party, memberId);
+  if (party.current && hasTrack([party.current], track))
+    throw new PartyError("duplicate", "That song is playing right now.");
+  if (hasTrack(party.queue, track))
+    throw new PartyError(
+      "duplicate",
+      "That song is already in the queue. Vote it up instead.",
+    );
+  if (party.queue.length >= MAX_QUEUE)
+    throw new PartyError(
+      "queue-full",
+      `The queue is full (${MAX_QUEUE} songs). Try again after a few have played.`,
+    );
+  if (
+    member.id !== party.hostId &&
+    waitingCount(party.queue, member.id) >= MAX_WAITING_PER_GUEST
+  )
+    throw new PartyError(
+      "too-many-songs",
+      `You have ${MAX_WAITING_PER_GUEST} songs waiting. Add another once one has played.`,
+    );
+}
+
+/** Once the music has started, the top song plays whenever nothing else does. */
+function settle(party: Party): Party {
+  if (!party.started || party.current || party.queue.length === 0) return party;
+  const [next] = inPlayOrder(party.queue);
+  return {
+    ...party,
+    current: next,
+    paused: false,
+    queue: party.queue.filter((item) => item.id !== next.id),
+  };
+}
+
+function apply(
+  party: Party,
+  memberId: string | null,
+  command: PartyCommand,
+  now: number,
+): Party {
+  switch (command.type) {
+    case "add": {
+      checkCanAdd(party, memberId, command.track);
+      const item: QueueItem = {
+        id: command.itemId,
+        track: command.track,
+        addedBy: requireMember(party, memberId).id,
+        votes: {},
+      };
+      return { ...party, queue: [...party.queue, item] };
+    }
+    case "vote": {
+      const { id } = requireMember(party, memberId);
+      const item = party.queue.find((i) => i.id === command.itemId);
+      if (!item)
+        throw new PartyError("no-song", "That song has left the queue.");
+      if ((item.votes[id] ?? 0) === command.vote) return party;
+      return {
+        ...party,
+        queue: party.queue.map((i) =>
+          i === item ? withVote(i, id, command.vote) : i,
+        ),
+      };
+    }
+    case "start":
+      requireHost(party, memberId);
+      return party.started ? party : { ...party, started: true };
+    case "pause":
+      requireHost(party, memberId);
+      if (!party.current || party.paused === command.paused) return party;
+      return { ...party, paused: command.paused };
+    case "advance": {
+      requireHost(party, memberId);
+      const { current } = party;
+      // Two host tabs, a double tap or a retry all name the same song: only the first moves on.
+      if (!current || current.id !== command.itemId) return party;
+      return {
+        ...party,
+        current: null,
+        paused: false,
+        notice:
+          command.reason === "unplayable"
+            ? {
+                itemId: current.id,
+                kind: "unplayable",
+                title: current.track.title,
+                at: now,
+              }
+            : party.notice,
+      };
+    }
+    case "remove": {
+      requireHost(party, memberId);
+      const queue = party.queue.filter((i) => i.id !== command.itemId);
+      return queue.length === party.queue.length ? party : { ...party, queue };
+    }
+  }
+}
+
+/**
+ * Applies `command` from `memberId` at time `now` (epoch ms). Returns `party` itself when nothing
+ * changed; throws PartyError when a rule forbids it.
+ */
+export function applyCommand(
+  party: Party,
+  memberId: string | null,
+  command: PartyCommand,
+  now: number,
+): Party {
+  return settle(apply(party, memberId, command, now));
+}
+
+/** A waiting song as one phone sees it. */
+export interface QueueItemView {
+  id: string;
+  track: Track;
+  score: number;
+  yourVote: Vote | 0;
+  addedBy: string;
+  yours: boolean;
+}
+
+/** What one browser receives. Holds names but no member ids, so nobody learns who the host's id is. */
+export interface PartyView {
+  code: string;
+  /** Goes up with every change; clients poll with it. */
+  version: number;
+  /** Whether this browser holds the host's cookie. */
+  isHost: boolean;
+  /** This browser's member, or null when it has not joined. */
+  you: { name: string; waiting: number } | null;
+  /** How many people have joined, not counting the host. */
+  guests: number;
+  started: boolean;
+  paused: boolean;
+  current: Pick<QueueItemView, "id" | "track" | "addedBy" | "yours"> | null;
+  /** In play order. */
+  queue: QueueItemView[];
+  notice: Notice | null;
+}
+
+/** The party as `memberId` (null for someone who has not joined) may see it. */
+export function viewFor(
+  party: Party,
+  version: number,
+  memberId: string | null,
+): PartyView {
+  const you = party.members.find((m) => m.id === memberId);
+  const names = new Map(party.members.map((m) => [m.id, m.name]));
+  const itemView = (item: QueueItem): QueueItemView => ({
+    id: item.id,
+    track: item.track,
+    score: scoreOf(item),
+    yourVote: you ? (item.votes[you.id] ?? 0) : 0,
+    addedBy: names.get(item.addedBy) ?? "Someone",
+    yours: item.addedBy === you?.id,
+  });
+  const current = party.current && itemView(party.current);
+  return {
+    code: party.code,
+    version,
+    isHost: you?.id === party.hostId,
+    you: you
+      ? { name: you.name, waiting: waitingCount(party.queue, you.id) }
+      : null,
+    guests: party.members.length - 1,
+    started: party.started,
+    paused: party.paused,
+    current: current && {
+      id: current.id,
+      track: current.track,
+      addedBy: current.addedBy,
+      yours: current.yours,
+    },
+    queue: inPlayOrder(party.queue).map(itemView),
+    notice: party.notice,
+  };
+}
