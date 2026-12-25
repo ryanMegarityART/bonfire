@@ -10,7 +10,6 @@ import { useRoom } from "@/components/room/use-room";
 import { roomApi } from "@/lib/api";
 import { rememberParty } from "@/lib/last-party";
 import { HostView } from "./host-view";
-import { PlayerElsewhere } from "./player-elsewhere";
 import { usePlayback } from "./use-playback";
 import { usePlayerClaim } from "./use-player-claim";
 import { useWakeLock } from "./use-wake-lock";
@@ -72,9 +71,7 @@ export function HostScreen({ code }: { code: string }) {
       offline={offline}
       status={here ? status : { kind: "idle" }}
       player={
-        view.started && here === false ? (
-          <PlayerElsewhere onTakeOver={takeOver} />
-        ) : view.started ? (
+        view.started ? (
           // YouTube's minimum is 200x200, which 16:9 would miss on a narrow phone.
           <div
             // Empty until it is known that no other tab is playing.
@@ -89,6 +86,7 @@ export function HostScreen({ code }: { code: string }) {
       search={search}
       onStart={() => send({ type: "start" })}
       onTapToPlay={tapToPlay}
+      onTakeOver={view.started && here === false ? takeOver : null}
       onEnd={async () => {
         const problem = await send({ type: "end" });
         if (!problem) setEnded(true);

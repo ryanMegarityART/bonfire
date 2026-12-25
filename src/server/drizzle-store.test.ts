@@ -214,6 +214,10 @@ describe.skipIf(skipReason !== null)(
       );
       expect(burst.filter(Boolean)).toHaveLength(5);
       expect(await usage.take("other", 5, now, end)).toBe(true);
+      await usage.giveBack("k");
+      await usage.giveBack("nothing counted");
+      expect(await usage.take("k", 5, now, end)).toBe(true);
+      expect(await usage.take("k", 5, now, end)).toBe(false);
       const next = new Date(3_000);
       expect(await usage.take("k", 1, end, next)).toBe(true);
       expect(await usage.take("k", 1, end, next)).toBe(false);

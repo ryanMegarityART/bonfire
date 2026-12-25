@@ -10,7 +10,7 @@ export function PlayerElsewhere({ onTakeOver }: { onTakeOver: () => void }) {
       </h2>
       <p className="max-w-[44ch] text-lg text-muted-foreground 2xl:text-2xl">
         This party is open twice in this browser, and only one tab plays the
-        music.
+        music. Pause and Skip are there too.
       </p>
       <Button variant="primary" size="lg" onClick={onTakeOver}>
         <PlayIcon aria-hidden />

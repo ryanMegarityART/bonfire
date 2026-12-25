@@ -14,6 +14,7 @@ import type { PlaybackStatus } from "@/player/playback";
 import type { ClientCommand, RoomView } from "@/server/service";
 import { GuestList } from "./guest-list";
 import { Invite } from "./invite";
+import { PlayerElsewhere } from "./player-elsewhere";
 
 /**
  * The big screen: player, what's playing, the way in, and the queue with the host's controls. Everything
@@ -29,6 +30,7 @@ export function HostView({
   search,
   onStart,
   onTapToPlay,
+  onTakeOver,
   onEnd,
 }: {
   view: RoomView;
@@ -41,6 +43,11 @@ export function HostView({
   search: (query: string) => Promise<Track[]>;
   onStart: () => Promise<string | null>;
   onTapToPlay: () => void;
+  /**
+   * Set while another tab plays the music: moves it here. Until then this tab has no player, Pause or Skip,
+   * so nothing here acts on a player that is out of sight.
+   */
+  onTakeOver: (() => void) | null;
   /** Ends the party for everyone. */
   onEnd: () => Promise<string | null>;
 }) {
@@ -57,7 +64,13 @@ export function HostView({
 
       <div className="grid grid-cols-1 content-start gap-5">
         <Notices notice={view.notice} offline={offline} />
-        {player ?? <StartPanel waiting={view.queue.length} onStart={onStart} />}
+        {onTakeOver ? (
+          <PlayerElsewhere onTakeOver={onTakeOver} />
+        ) : (
+          (player ?? (
+            <StartPanel waiting={view.queue.length} onStart={onStart} />
+          ))
+        )}
         {view.started ? (
           <div className="grid grid-cols-1 gap-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -71,7 +84,7 @@ export function HostView({
                     : "The next song added plays straight away."}
                 </p>
               </div>
-              {current ? (
+              {current && !onTakeOver ? (
                 <Controls view={view} currentId={current.id} send={send} />
               ) : null}
             </div>

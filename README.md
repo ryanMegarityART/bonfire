@@ -33,8 +33,9 @@ songs or votes gives up their seat after 5 minutes away.
 
 Counted in the database, for all servers together: 10 new parties an hour per address, and searches per UTC
 day (90 in all, 40 per address, 20 per party; results are shared for a day and cost nothing again). Addresses
-are stored only as keyed hashes that expire. The other per-address and per-guest rate limits are counted in
-each server's memory, so on Vercel they damp bursts rather than enforce a total.
+are stored only as keyed hashes, and the daily cleanup deletes expired ones. The other per-address and
+per-guest rate limits are counted in each server's memory, so on Vercel they damp bursts rather than enforce
+a total.
 
 ```sh
 npm ci

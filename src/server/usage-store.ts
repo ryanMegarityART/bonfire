@@ -12,6 +12,8 @@ export interface UsageStore {
     now: Date,
     expiresAt: Date,
   ): Promise<boolean>;
+  /** Takes back one use of `key` that came to nothing. Does nothing when none are counted. */
+  giveBack(key: string): Promise<void>;
   /** The saved results of `query`, or null when there are none or they have expired. */
   savedSearch(query: string, now: Date): Promise<Track[] | null>;
   /** Saves results until `expiresAt`, replacing earlier ones. */
@@ -40,6 +42,11 @@ export class MemoryUsageStore implements UsageStore {
     if (counter.count >= limit) return false;
     counter.count++;
     return true;
+  }
+
+  async giveBack(key: string) {
+    const counter = this.counters.get(key);
+    if (counter && counter.count > 0) counter.count--;
   }
 
   async savedSearch(query: string, now: Date) {

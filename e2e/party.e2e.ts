@@ -134,6 +134,9 @@ test("the host screen recovers, plays in one tab only, and passes over broken so
     page.getByRole("heading", { name: "Playing in another tab" });
   await expect(elsewhere(secondTab)).toBeVisible();
   await expect(secondTab.getByTestId("player")).toHaveCount(0);
+  await expect(
+    secondTab.getByRole("button", { name: /Pause|Skip/ }),
+  ).toHaveCount(0);
   expect((await playing(secondTab)).id).toBeNull();
   await secondTab.getByRole("button", { name: "Play it here" }).click();
   await expectPlaying(secondTab, ONE);
@@ -221,4 +224,33 @@ test("the host removes a guest and ends the party", async ({ browser }) => {
     await expect(
       page.getByRole("heading", { name: "The party is over" }),
     ).toBeVisible();
+});
+
+test("a passing fault never ends the party on screen", async ({ browser }) => {
+  const { host, code } = await startParty(browser);
+  const ada = await joinParty(browser, code, "Ada");
+  await addSong(ada, `https://youtu.be/${ONE}`);
+  await expectQueue(host, [ONE]);
+  const poll = (url: URL) => url.pathname === `/api/rooms/${code}`;
+  const over = (page: Page) =>
+    page.getByRole("heading", { name: "The party is over" });
+
+  // No network, a server error, a refusal, and someone else's 404 page.
+  for (const status of [0, 500, 403, 404]) {
+    for (const page of [host, ada]) {
+      await page.route(poll, (route) =>
+        status
+          ? route.fulfill({ status, body: "<p>not the party API</p>" })
+          : route.abort(),
+      );
+      await expect(page.getByText("Connection lost.")).toBeVisible();
+      await expect(over(page)).toHaveCount(0);
+      expect(
+        await page.evaluate(() => localStorage.getItem("bonfire:last-party")),
+      ).toContain(code);
+      await page.unroute(poll);
+      await expect(page.getByText("Connection lost.")).toHaveCount(0);
+    }
+  }
+  await expectQueue(host, [ONE]);
 });

@@ -9,7 +9,8 @@ export const SEARCH_CACHE_MS = DAY_MS;
 
 /**
  * Searches sent to the music service per UTC day; reused results are free. The service allows about 100.
- * One party, or one address, can only use a share of them.
+ * One party, or one address, can only use a share of them. A search that fails is
+ * given back.
  */
 export const SEARCH_BUDGET = { total: 90, party: 20, address: 40 } as const;
 
@@ -35,37 +36,55 @@ export function createSongSearch(deps: {
   /** Searches under way, so a double tap costs one. */
   const running = new Map<string, Promise<Track[]>>();
 
-  async function spend({ code, address }: Searcher): Promise<void> {
+  async function giveBack(keys: string[]): Promise<void> {
+    for (const key of keys)
+      try {
+        await usage.giveBack(key);
+      } catch (error) {
+        console.error(`could not give back a search to ${key}:`, error);
+      }
+  }
+
+  /** Counts one search; returns the counters it used, for `giveBack`. */
+  async function spend({ code, address }: Searcher): Promise<string[]> {
     const at = new Date(now());
     const day = at.toISOString().slice(0, 10);
     const midnight = new Date(Date.parse(day) + DAY_MS);
-    // The total comes last: a party or address past its share takes nothing from everyone else.
-    const shares: [string, number][] = [
-      [`search:${day}:party:${code}`, SEARCH_BUDGET.party],
-      ...(address
-        ? [
-            [`search:${day}:address:${address}`, SEARCH_BUDGET.address] as [
-              string,
-              number,
-            ],
-          ]
-        : []),
-      [`search:${day}`, SEARCH_BUDGET.total],
+    const budgets: { key: string; limit: number }[] = [
+      { key: `search:${day}`, limit: SEARCH_BUDGET.total },
+      { key: `search:${day}:party:${code}`, limit: SEARCH_BUDGET.party },
     ];
-    for (const [key, limit] of shares)
-      if (!(await usage.take(key, limit, at, midnight)))
+    if (address)
+      budgets.push({
+        key: `search:${day}:address:${address}`,
+        limit: SEARCH_BUDGET.address,
+      });
+    const spent: string[] = [];
+    for (const { key, limit } of budgets) {
+      if (!(await usage.take(key, limit, at, midnight))) {
+        await giveBack(spent);
         throw new ApiError(
           429,
           "search-resting",
           "Search is resting for today. Paste a YouTube link instead.",
         );
+      }
+      spent.push(key);
+    }
+    return spent;
   }
 
   async function run(query: string, searcher: Searcher): Promise<Track[]> {
     const saved = await usage.savedSearch(query, new Date(now()));
     if (saved) return saved;
-    await spend(searcher);
-    const tracks = await provider.search(query);
+    const spent = await spend(searcher);
+    let tracks: Track[];
+    try {
+      tracks = await provider.search(query);
+    } catch (error) {
+      await giveBack(spent);
+      throw error;
+    }
     try {
       await usage.saveSearch(query, tracks, new Date(now() + SEARCH_CACHE_MS));
     } catch (error) {

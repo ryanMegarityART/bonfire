@@ -78,3 +78,24 @@ it("stops at the day's total and starts again at midnight UTC", async () => {
   clock = Date.parse("2026-12-26T00:00:00Z");
   await songs.search("x", by("NEW"));
 });
+
+it("gives a search back when the service fails", async () => {
+  const home = by("A", "home");
+  await spend(SEARCH_BUDGET.party - 1, home);
+  provider.search.mockRejectedValue(new Error("down"));
+  for (let i = 0; i < 5; i++)
+    await expect(songs.search("x", home)).rejects.toThrow("down");
+  provider.search.mockResolvedValue([]);
+  await songs.search("x", home);
+  await expect(songs.search("y", home)).rejects.toMatchObject(resting);
+});
+
+it("takes nothing from the total or the party for a search it refuses", async () => {
+  await spend(SEARCH_BUDGET.party, by("A", "home"));
+  await spend(SEARCH_BUDGET.party, by("B", "home"));
+  for (let i = 0; i < SEARCH_BUDGET.total; i++) {
+    const who = i % 2 ? by("A", "elsewhere") : by("C", "home");
+    await expect(songs.search(`no ${i}`, who)).rejects.toMatchObject(resting);
+  }
+  await spend(SEARCH_BUDGET.party, by("C", "elsewhere"));
+});

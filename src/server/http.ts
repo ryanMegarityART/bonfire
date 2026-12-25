@@ -167,8 +167,6 @@ export function createHttpApi(
     const address = addressHash(request);
     if (address === null) return;
     const at = new Date(now());
-    // Hashed addresses are kept no longer than they are needed.
-    await config.usage.deleteExpired(at);
     const allowed = await config.usage.take(
       `create:${address}`,
       CREATE_LIMIT.limit,

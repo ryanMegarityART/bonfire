@@ -214,16 +214,30 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     }
   }
 
-  /** A full party with one seat freed, if a guest without songs or votes has been away long enough. */
+  /**
+   * A full party with one seat freed, if a guest without songs or votes has been away long enough. Never
+   * throws: when it cannot tell who is away, everyone stays and the party is simply full.
+   */
   async function freeSeat(party: Party): Promise<Party> {
     const candidates = guestsWithoutSongsOrVotes(party);
-    const seen = await store.lastSeen(party.code);
+    let seen: Map<string, Date>;
+    try {
+      seen = await store.lastSeen(party.code);
+    } catch (error) {
+      console.error(`could not look up who is in party ${party.code}:`, error);
+      return party;
+    }
     // Nothing known about them (they joined before this was recorded): their time starts now.
-    await store.markSeen(
-      party.code,
-      candidates.filter(({ id }) => !seen.has(id)).map(({ id }) => id),
-      new Date(now()),
-    );
+    const unknown = candidates.filter(({ id }) => !seen.has(id));
+    await store
+      .markSeen(
+        party.code,
+        unknown.map(({ id }) => id),
+        new Date(now()),
+      )
+      .catch((error: unknown) =>
+        console.error(`could not note who is in party ${party.code}:`, error),
+      );
     const [longestAway] = candidates
       .map(({ id }) => ({ id, at: seen.get(id)?.getTime() ?? Infinity }))
       .filter(({ at }) => at < now() - SEAT_IDLE_MS)

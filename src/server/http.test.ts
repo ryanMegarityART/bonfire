@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_MEMBERS,
   ProviderRegistry,
@@ -75,6 +75,8 @@ beforeEach(() => {
   answer = null;
   api = build();
 });
+
+afterEach(() => void vi.restoreAllMocks());
 
 /** One browser, keeping its cookies. */
 class Browser {
@@ -373,6 +375,12 @@ describe("expiry and the cap on parties", () => {
       expect((await kept.view()).status).toBe(200);
   });
 
+  it("leaves clearing out old counts to the daily cleanup", async () => {
+    const deleteExpired = vi.spyOn(usage, "deleteExpired");
+    await new Browser("", "1.1.1.1").create();
+    expect(deleteExpired).not.toHaveBeenCalled();
+  });
+
   it("counts the parties an address starts across servers", async () => {
     const { limit, windowMs } = CREATE_LIMIT;
     for (let i = 0; i < limit; i++) {
@@ -386,8 +394,6 @@ describe("expiry and the cap on parties", () => {
     );
     clock += windowMs;
     expect((await new Browser("", "1.1.1.1").create()).status).toBe(200);
-    // The other address's count has expired too, and is gone.
-    expect(usage["counters"].size).toBe(1);
   });
 });
 
@@ -494,6 +500,24 @@ describe("a full party", () => {
     expect((await late.join()).status).toBe(200);
     expect((await guests[0].view()).body.you).toBeNull();
     expect((await host.view()).status).toBe(200);
+  });
+
+  it("still frees a seat when new sightings cannot be written down", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { guests, late } = await full();
+    store["seen"].get(late.code)!.delete(guests[5].cookie.split(".")[1]);
+    clock += SEAT_IDLE_MS + 1;
+    vi.spyOn(store, "markSeen").mockRejectedValue(new Error("down"));
+    expect((await late.join("Late")).body.you.name).toBe("Late");
+  });
+
+  it("answers that it is full when it cannot tell who is away", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { late } = await full();
+    clock += SEAT_IDLE_MS + 1;
+    vi.spyOn(store, "lastSeen").mockRejectedValueOnce(new Error("down"));
+    expect((await late.join()).body.error.code).toBe("room-full");
+    expect((await late.join()).status).toBe(200);
   });
 
   it("writes down a polling guest at most once a minute", async () => {

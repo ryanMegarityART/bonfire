@@ -31,6 +31,13 @@ export class DrizzleUsageStore implements UsageStore {
     return taken.length > 0;
   }
 
+  async giveBack(key: string): Promise<void> {
+    await this.db
+      .update(counters)
+      .set({ count: sql`${counters.count} - 1` })
+      .where(and(eq(counters.key, key), gt(counters.count, 0)));
+  }
+
   async savedSearch(query: string, now: Date): Promise<Track[] | null> {
     const [row] = await this.db
       .select({ tracks: searches.tracks })
