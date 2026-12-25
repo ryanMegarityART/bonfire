@@ -115,12 +115,13 @@ export class DrizzleStore implements PartyStore {
 
   async markSeen(code: string, memberIds: string[], at: Date): Promise<void> {
     if (memberIds.length === 0) return;
-    // Selected from rooms, so a party that has just been deleted adds nothing.
+    // Selected from rooms, so a deleted party, or someone no longer in it, adds nothing.
     await this.db.execute(sql`
       insert into ${seats} (code, member_id, seen_at)
       select ${rooms.code}, member_id, ${at.toISOString()}::timestamptz
       from ${rooms}, jsonb_array_elements_text(${JSON.stringify(memberIds)}::text::jsonb) as member_id
       where ${rooms.code} = ${code}
+        and ${rooms.data}->'members' @> jsonb_build_array(jsonb_build_object('id', member_id))
       on conflict (code, member_id) do update set seen_at = excluded.seen_at`);
   }
 

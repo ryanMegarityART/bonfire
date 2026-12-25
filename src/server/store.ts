@@ -30,7 +30,7 @@ export interface PartyStore {
    * looked at by a member since `before`, stalest first; returns how many.
    */
   deleteUnused(before: Date, limit: number): Promise<number>;
-  /** Records that these members' browsers were here at `at`. Does nothing when the party is gone. */
+  /** Records that these members' browsers were here at `at`. Skips ids that are not in the party (any more). */
   markSeen(code: string, memberIds: string[], at: Date): Promise<void>;
   /** When each member was last seen, by member id; members never marked are missing. */
   lastSeen(code: string): Promise<Map<string, Date>>;
@@ -95,9 +95,11 @@ export class MemoryStore implements PartyStore {
   }
 
   async markSeen(code: string, memberIds: string[], at: Date) {
-    if (!this.rows.has(code)) return;
+    const members = this.rows.get(code)?.party.members;
+    if (!members) return;
     const seen = this.seen.get(code) ?? new Map<string, Date>();
-    for (const id of memberIds) seen.set(id, at);
+    for (const id of memberIds)
+      if (members.some((m) => m.id === id)) seen.set(id, at);
     this.seen.set(code, seen);
   }
 

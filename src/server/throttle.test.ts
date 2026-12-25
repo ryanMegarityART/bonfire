@@ -45,6 +45,9 @@ describe("throttle", () => {
       expect(networkOf(address)).toBe("2001:db8:1:2::/64");
     expect(networkOf("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
     expect(networkOf("::1")).toBe("0:0:0:0::/64");
+    expect(networkOf("::")).toBe("0:0:0:0::/64");
+    expect(networkOf("2001:db8::")).toBe("2001:db8:0:0::/64");
+    expect(networkOf("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
     expect(networkOf("::ffff:192.0.2.1")).toBe("192.0.2.1");
     expect(networkOf("192.0.2.1")).toBe("192.0.2.1");
     expect(networkOf("junk")).toBe("junk");

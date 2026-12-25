@@ -207,6 +207,7 @@ export function createRoomService(deps: ServiceDeps): RoomService {
       for (const [k, at] of markedAt)
         if (t - at >= MARK_SEEN_EVERY_MS) markedAt.delete(k);
     try {
+      // Awaited: a serverless function may be frozen as soon as it has answered.
       await store.markSeen(code, [memberId], new Date(t));
     } catch (error) {
       markedAt.delete(key);

@@ -455,6 +455,10 @@ describe("removing a guest", () => {
     expect(body).toMatchObject({ guests: 0, queue: [], guestList: [] });
     expect((await guest.view()).body.you).toBeNull();
     expect((await guest.add("b")).status).toBe(403);
+    const seen = (await store.lastSeen(host.code)).get(ada.id);
+    clock += MARK_SEEN_EVERY_MS;
+    await guest.view();
+    expect((await store.lastSeen(host.code)).get(ada.id)).toEqual(seen);
     expect((await guest.join("Ada")).body.you.name).toBe("Ada");
   });
 });

@@ -12,7 +12,10 @@ export interface UsageStore {
     now: Date,
     expiresAt: Date,
   ): Promise<boolean>;
-  /** Takes back one use of `key` that came to nothing. Does nothing when none are counted. */
+  /**
+   * Takes back one use of `key` that came to nothing. Does nothing when none are
+   * counted. Put the period in the key (such as the date), so it cannot reach into the next one.
+   */
   giveBack(key: string): Promise<void>;
   /** The saved results of `query`, or null when there are none or they have expired. */
   savedSearch(query: string, now: Date): Promise<Track[] | null>;
