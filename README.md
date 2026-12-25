@@ -12,20 +12,28 @@ accounts and no app.
 Good to know for the host: keep the party page open and in front. Songs play in YouTube's own visible
 player, adverts included; YouTube Premium does not remove them from embedded players. After a reload the
 song carries on where it was, though some browsers want one tap on **Turn the sound on**. Only the browser
-that started the party can control it, so do not clear its cookies.
+that started the party can control it, so do not clear its cookies. If it has the party open in two tabs, one
+plays the music and the other offers **Play it here**. Below the player, the host can remove a guest and end
+the party.
 
 ## How it fits together
 
 - [`src/core`](src/core/README.md): the party rules, framework-free (bmXr will reuse it)
 - [`src/player`](src/player/README.md): keeps the YouTube player in step with the party
 - `src/server`: the party API: stores (Postgres, or memory in development), signed HttpOnly seat cookies,
-  rate limits, YouTube lookups, daily cleanup. Each change saves the whole party with a version number;
+  rate limits, YouTube lookups and search, daily cleanup. Each change saves the whole party with a version number;
   browsers poll every 2.5 seconds and get an empty 204 when nothing is new
 - `src/components`: the host screen, the guest's phone and the home page; `/qa/<screen>` shows them with
   made-up parties (not served in production)
 
 Limits: 5 waiting songs per guest (none for the host), 100 songs and 100 people per party, 200 parties at
-once. A party untouched for 48 hours has expired. The per-address and per-guest rate limits are counted in
+once. A party untouched for 48 hours has expired; when all 200 places are taken, parties that were never used
+(no guests, no songs, not started, not open for 30 minutes) make room first. In a full party, a guest with no
+songs or votes gives up their seat after 5 minutes away.
+
+Counted in the database, for all servers together: 10 new parties an hour per address, and searches per UTC
+day (90 in all, 40 per address, 20 per party; results are shared for a day and cost nothing again). Addresses
+are stored only as keyed hashes that expire. The other per-address and per-guest rate limits are counted in
 each server's memory, so on Vercel they damp bursts rather than enforce a total.
 
 ```sh
@@ -38,16 +46,16 @@ npm run test:e2e      # a host and two guests in a real browser, with YouTube fa
 
 ## Environment
 
-| Variable                 | Where      | Purpose                                                                    |
-| ------------------------ | ---------- | -------------------------------------------------------------------------- |
-| `DATABASE_URL`           | Production | Transaction pooler (port 6543), set by `factory db provision`              |
-| `DIRECT_URL`             | Production | Session pooler (port 5432) for migrations, set by `factory db provision`   |
-| `BONFIRE_SESSION_SECRET` | Production | Signs the seat cookies, the host's included: a long random string          |
-| `CRON_SECRET`            | Production | Lets Vercel's daily cron delete expired parties: another random string     |
-| `YOUTUBE_API_KEY`        | Optional   | Turns on search (YouTube Data API v3). Without it the search box is hidden |
-| `GITHUB_TOKEN`           | Preview    | Lets the Vercel ignore step read PR labels                                 |
-| `BONFIRE_FAKE_YOUTUBE`   | Tests only | `1` fakes YouTube lookups; ignored outside local development               |
-| `BONFIRE_DEV`            | Never set  | `1` forces development mode (known cookie secret): never on a real server  |
+| Variable                 | Where      | Purpose                                                                       |
+| ------------------------ | ---------- | ----------------------------------------------------------------------------- |
+| `DATABASE_URL`           | Production | Transaction pooler (port 6543), set by `factory db provision`                 |
+| `DIRECT_URL`             | Production | Session pooler (port 5432) for migrations, set by `factory db provision`      |
+| `BONFIRE_SESSION_SECRET` | Production | Signs the seat cookies, the host's included: a long random string             |
+| `CRON_SECRET`            | Production | Lets Vercel's daily cron delete expired parties: another random string        |
+| `YOUTUBE_API_KEY`        | Optional   | Turns on search (YouTube Data API v3). Without it the search box is hidden    |
+| `GITHUB_TOKEN`           | Preview    | Lets the Vercel ignore step read PR labels                                    |
+| `BONFIRE_FAKE_YOUTUBE`   | Tests only | `1` fakes YouTube lookups; ignored outside local development                  |
+| `BONFIRE_DEV`            | Never set  | `1` forces development mode; ignored on Vercel, never set it on a real server |
 
 ## Going live
 

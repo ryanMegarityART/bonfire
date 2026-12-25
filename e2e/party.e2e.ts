@@ -110,7 +110,7 @@ test("a host and two guests add songs, vote, and hear them in order", async ({
   await expectPlaying(host, ONE);
 });
 
-test("the host screen recovers, skips once with two tabs, and passes over broken songs", async ({
+test("the host screen recovers, plays in one tab only, and passes over broken songs", async ({
   browser,
 }) => {
   const { host, code } = await startParty(browser);
@@ -127,15 +127,26 @@ test("the host screen recovers, skips once with two tabs, and passes over broken
   expect((await playing(host)).start).toBe(42);
   await expectQueue(host, [TWO, THREE]);
 
-  // Two tabs hear the same song end: the party moves on by one song.
+  // A second tab stays quiet until it is asked to play; then the first one goes quiet.
   const secondTab = await host.context().newPage();
   await secondTab.goto(`/host/${code}`);
+  const elsewhere = (page: Page) =>
+    page.getByRole("heading", { name: "Playing in another tab" });
+  await expect(elsewhere(secondTab)).toBeVisible();
+  await expect(secondTab.getByTestId("player")).toHaveCount(0);
+  expect((await playing(secondTab)).id).toBeNull();
+  await secondTab.getByRole("button", { name: "Play it here" }).click();
   await expectPlaying(secondTab, ONE);
-  await Promise.all([endSong(host), endSong(secondTab)]);
-  await expectPlaying(host, TWO);
+  await expect(elsewhere(host)).toBeVisible();
+  await expect(host.getByTestId("player")).toHaveCount(0);
+
+  // The party moves on by one song, and closing the playing tab brings the music back.
+  await endSong(secondTab);
   await expectPlaying(secondTab, TWO);
-  await expectQueue(host, [THREE]);
   await secondTab.close();
+  await expect(elsewhere(host)).toHaveCount(0);
+  await expectPlaying(host, TWO);
+  await expectQueue(host, [THREE]);
 
   // Pausing shows on the phones.
   await host.getByRole("button", { name: "Pause" }).click();
@@ -179,4 +190,35 @@ test("only the host's browser gets the host screen", async ({ browser }) => {
   await expect(
     guest.getByRole("heading", { name: "No party here" }),
   ).toBeVisible();
+});
+
+test("the host removes a guest and ends the party", async ({ browser }) => {
+  const { host, code } = await startParty(browser);
+  const ada = await joinParty(browser, code, "Ada");
+  const ben = await joinParty(browser, code, "Ben");
+  await addSong(ada, `https://youtu.be/${ONE}`);
+  await addSong(ben, `https://youtu.be/${TWO}`);
+  await expectQueue(host, [ONE, TWO]);
+
+  const confirm = (name: string) =>
+    host.getByRole("alertdialog").getByRole("button", { name }).click();
+  await host.getByText("Guests (2)").click();
+  await host.getByRole("button", { name: "Remove Ada from the party" }).click();
+  await confirm("Remove");
+  await expect(host.getByText("Guests (1)")).toBeVisible();
+  await expectQueue(host, [TWO]);
+  await expect(ada.getByText(/no longer in this party/)).toBeVisible();
+  await ada.getByRole("button", { name: "Join the party" }).click();
+  await expect(host.getByText("Guests (2)")).toBeVisible();
+
+  await host.getByRole("button", { name: "End party" }).click();
+  await confirm("Cancel");
+  await expect(host.getByRole("alertdialog")).toHaveCount(0);
+  await expectQueue(host, [TWO]);
+  await host.getByRole("button", { name: "End party" }).click();
+  await confirm("End party");
+  for (const page of [host, ada, ben])
+    await expect(
+      page.getByRole("heading", { name: "The party is over" }),
+    ).toBeVisible();
 });

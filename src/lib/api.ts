@@ -70,6 +70,7 @@ export const roomApi = {
         `/api/rooms/${code}/search?q=${encodeURIComponent(query)}`,
       )) as { tracks: Track[] }
     ).tracks,
+  /** Null when the command ended the party. */
   command: (code: string, command: ClientCommand) =>
-    post(`/api/rooms/${code}/command`, command),
+    post(`/api/rooms/${code}/command`, command) as Promise<RoomView | null>,
 };

@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SearchProvider } from "@/core";
-import { cachedSearch, SEARCH_CACHE_MS } from "../cached-search";
 import { createYouTubeProvider, type FetchLike } from "./provider";
 import { createYouTubeSearch } from "./search";
 
@@ -101,21 +99,5 @@ describe("YouTube search", () => {
     await expect(createYouTubeSearch("k", fetch).search("x")).rejects.toThrow(
       /403.*quota/,
     );
-  });
-});
-
-describe("cachedSearch", () => {
-  it("asks once per query a day, and again after a failure", async () => {
-    let clock = 0;
-    const inner = { search: vi.fn<SearchProvider["search"]>() };
-    inner.search.mockRejectedValueOnce(new Error("down")).mockResolvedValue([]);
-    const search = cachedSearch(inner, () => clock);
-    await expect(search.search("abba")).rejects.toThrow("down");
-    await search.search("abba");
-    await search.search("  ABBA ");
-    expect(inner.search).toHaveBeenCalledTimes(2);
-    clock = SEARCH_CACHE_MS + 1;
-    await search.search("abba");
-    expect(inner.search).toHaveBeenCalledTimes(3);
   });
 });

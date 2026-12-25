@@ -1,6 +1,7 @@
 "use client";
 
 import { HostView } from "@/components/host/host-view";
+import { PlayerElsewhere } from "@/components/host/player-elsewhere";
 import { GuestView } from "@/components/room/guest-view";
 import { JoinForm } from "@/components/room/join-form";
 import { FIXTURES } from "./fixtures";
@@ -36,7 +37,9 @@ export function Gallery({ screen }: { screen: string }) {
       offline={false}
       status={{ kind: view.current ? "playing" : "idle" }}
       player={
-        view.started ? (
+        fixture.playingElsewhere ? (
+          <PlayerElsewhere onTakeOver={() => {}} />
+        ) : view.started ? (
           <div className="grid aspect-video min-h-52 w-full place-items-center rounded-xl bg-black text-muted-foreground">
             The YouTube player sits here
           </div>
@@ -47,6 +50,7 @@ export function Gallery({ screen }: { screen: string }) {
       search={noTracks}
       onStart={nothing}
       onTapToPlay={() => {}}
+      onEnd={nothing}
     />
   );
 }

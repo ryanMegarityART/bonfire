@@ -86,7 +86,7 @@ export function useRoom(
   }, [code, whileHidden, accept]);
 
   const run = useCallback(
-    async (work: () => Promise<RoomView>) => {
+    async (work: () => Promise<RoomView | null>) => {
       try {
         accept(await work());
         return null;

@@ -1,34 +1,45 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  MAX_MEMBERS,
   ProviderRegistry,
   seededRng,
   type LookupResult,
-  type SearchProvider,
 } from "@/core";
 import { testTrack } from "@/core/testing";
 import { parseYouTubeLink } from "@/core/youtube-link";
 import { ROOM_IDLE_LIMIT_MS } from "./cleanup";
 import {
   ADDRESS_LIMITS,
+  CREATE_LIMIT,
   createHttpApi,
   MEMBER_LIMITS,
   type HttpApi,
 } from "./http";
 import {
   createRoomService,
-  EVICTABLE_AFTER_MS,
+  MARK_SEEN_EVERY_MS,
+  SEAT_IDLE_MS,
+  UNUSED_LIMIT_MS,
   type RoomView,
 } from "./service";
+import {
+  createSongSearch,
+  SEARCH_BUDGET,
+  type SongSearch,
+} from "./song-search";
 import { MemoryStore } from "./store";
+import { MemoryUsageStore } from "./usage-store";
 
 let clock: number;
 let store: MemoryStore;
+let usage: MemoryUsageStore;
+let ids: number;
 let lookups: string[];
 let answer: LookupResult | null;
 let api: HttpApi;
 
-function build(options: { search?: SearchProvider; maxRooms?: number } = {}) {
-  let ids = 0;
+/** One server; servers share the stores. */
+function build(options: { search?: SongSearch; maxRooms?: number } = {}) {
   const service = createRoomService({
     store,
     providers: new ProviderRegistry().register({
@@ -48,6 +59,7 @@ function build(options: { search?: SearchProvider; maxRooms?: number } = {}) {
   });
   return createHttpApi(service, {
     secret: "test-secret",
+    usage,
     secureCookies: true,
     now: () => clock,
     addresslessUnlimited: true,
@@ -57,6 +69,8 @@ function build(options: { search?: SearchProvider; maxRooms?: number } = {}) {
 beforeEach(() => {
   clock = 1_000_000_000_000;
   store = new MemoryStore(() => clock);
+  usage = new MemoryUsageStore();
+  ids = 0;
   lookups = [];
   answer = null;
   api = build();
@@ -163,6 +177,8 @@ describe("host-only commands", () => {
         { type: "pause", paused: true },
         { type: "advance", itemId: body.queue[0].id, reason: "skipped" },
         { type: "remove", itemId: body.queue[0].id },
+        { type: "remove-guest", memberId: "id-2" },
+        { type: "end" },
       ])
         expect((await browser.command(command)).status).toBe(403);
     expect((await host.view()).body.current.id).toBe(body.queue[0].id);
@@ -296,6 +312,25 @@ describe("search", () => {
     expect((await guest.search("a")).status).toBe(400);
     expect((await new Browser(host.code).search("abba")).status).toBe(403);
   });
+
+  it("works at once for a new host, and says kindly when it rests", async () => {
+    const provider = { search: async () => [testTrack("a")] };
+    api = build({
+      search: createSongSearch({ provider, usage, now: () => clock }),
+    });
+    const host = new Browser();
+    await host.create();
+    for (let i = 0; i < SEARCH_BUDGET.party; i++) {
+      expect((await host.search(`song${i}`)).status).toBe(200);
+      clock += 10_000;
+    }
+    const { status, body } = await host.search("another");
+    expect(status).toBe(429);
+    expect(body.error.message).toBe(
+      "Search is resting for today. Paste a YouTube link instead.",
+    );
+    expect((await host.add("a")).status).toBe(200);
+  });
 });
 
 describe("expiry and the cap on parties", () => {
@@ -307,20 +342,172 @@ describe("expiry and the cap on parties", () => {
     expect((await host.view(`?since=${version}`)).status).toBe(404);
   });
 
-  it("replaces the stalest quiet party at the cap, never a recent one", async () => {
-    api = build({ maxRooms: 2 });
+  it("makes room at the cap with the stalest party that was never used", async () => {
+    api = build({ maxRooms: 3 });
+    const { host } = await party();
     const [first, second] = [new Browser(), new Browser()];
     await first.create();
     clock += 1000;
     await second.create();
-    const refused = await api.create(
-      new Request("https://x/api", { method: "POST" }),
-    );
-    expect(refused.status).toBe(503);
-    clock += EVICTABLE_AFTER_MS;
-    await new Browser().create();
+    expect((await new Browser().create()).status).toBe(503);
+    clock += UNUSED_LIMIT_MS;
+    expect((await new Browser().create()).status).toBe(200);
     expect((await first.view()).status).toBe(404);
-    expect((await second.view()).status).toBe(200);
+    for (const kept of [host, second])
+      expect((await kept.view()).status).toBe(200);
+  });
+
+  it("keeps parties with guests or songs, and ones the host has open", async () => {
+    api = build({ maxRooms: 3 });
+    const { host: withGuest } = await party();
+    const [withSong, open] = [new Browser(), new Browser()];
+    await withSong.create();
+    await withSong.add("a");
+    await open.create();
+    clock += ROOM_IDLE_LIMIT_MS - 1000;
+    await open.view();
+    expect((await new Browser().create()).body.error.code).toBe(
+      "too-many-rooms",
+    );
+    for (const kept of [withGuest, withSong, open])
+      expect((await kept.view()).status).toBe(200);
+  });
+
+  it("counts the parties an address starts across servers", async () => {
+    const { limit, windowMs } = CREATE_LIMIT;
+    for (let i = 0; i < limit; i++) {
+      api = build();
+      expect((await new Browser("", "1.1.1.1").create()).status).toBe(200);
+    }
+    expect((await new Browser("", "1.1.1.1").create()).status).toBe(429);
+    expect((await new Browser("", "2.2.2.2").create()).status).toBe(200);
+    expect(JSON.stringify([...usage["counters"].keys()])).not.toMatch(
+      /1\.1\.1\.1/,
+    );
+    clock += windowMs;
+    expect((await new Browser("", "1.1.1.1").create()).status).toBe(200);
+    // The other address's count has expired too, and is gone.
+    expect(usage["counters"].size).toBe(1);
+  });
+});
+
+/** Joins `count` guests from one address, a second apart. */
+async function arrive(code: string, count: number, address: string) {
+  const guests: Browser[] = [];
+  for (let i = 0; i < count; i++) {
+    const guest = new Browser(code, address);
+    expect((await guest.join()).status).toBe(200);
+    guests.push(guest);
+    clock += 1000;
+  }
+  return guests;
+}
+
+describe("a big party on one Wi-Fi", () => {
+  it("lets 60 guests in within two minutes, all from one address", async () => {
+    const host = new Browser("", "1.1.1.1");
+    await host.create();
+    const started = clock;
+    const guests = await arrive(host.code, 60, "1.1.1.1");
+    expect(clock - started).toBeLessThanOrEqual(2 * 60_000);
+    expect((await host.view()).body.guests).toBe(60);
+    expect((await guests[59].add("a")).status).toBe(200);
+  });
+
+  it("can go on to the next party when the host ends this one", async () => {
+    const host = new Browser("", "1.1.1.1");
+    await host.create();
+    const guests = await arrive(host.code, 70, "1.1.1.1");
+    expect((await host.command({ type: "end" })).status).toBe(204);
+    for (const guest of guests) expect((await guest.view()).status).toBe(404);
+    await host.create();
+    await arrive(host.code, 60, "1.1.1.1");
+  });
+});
+
+describe("ending a party", () => {
+  it("removes it for everyone at once", async () => {
+    const { host, guest } = await party();
+    await host.command({ type: "end" });
+    for (const browser of [host, guest, new Browser(host.code)])
+      expect((await browser.view()).status).toBe(404);
+    expect((await guest.add("a")).status).toBe(404);
+    expect((await host.command({ type: "end" })).status).toBe(404);
+  });
+});
+
+describe("removing a guest", () => {
+  it("takes their place, songs and votes, and lets them join afresh", async () => {
+    const { host, guest } = await party();
+    await guest.add("a");
+    const [ada] = (await host.view()).body.guestList;
+    expect(ada).toMatchObject({ name: "Ada", waiting: 1 });
+    const { body } = await host.command({
+      type: "remove-guest",
+      memberId: ada.id,
+    });
+    expect(body).toMatchObject({ guests: 0, queue: [], guestList: [] });
+    expect((await guest.view()).body.you).toBeNull();
+    expect((await guest.add("b")).status).toBe(403);
+    expect((await guest.join("Ada")).body.you.name).toBe("Ada");
+  });
+});
+
+describe("a full party", () => {
+  /** A full party whose last guest has just joined. */
+  async function full() {
+    const host = new Browser();
+    await host.create();
+    const guests = await arrive(host.code, MAX_MEMBERS - 1, "1.1.1.1");
+    return { host, guests, late: new Browser(host.code, "2.2.2.2") };
+  }
+
+  it("turns newcomers away while everyone is still here", async () => {
+    const { guests, late } = await full();
+    for (const guest of guests) await guest.view();
+    expect((await late.join()).body.error.code).toBe("room-full");
+  });
+
+  it("gives a newcomer the seat of the guest longest away without songs or votes", async () => {
+    const { host, guests, late } = await full();
+    const [singer, voter, away, ...here] = guests;
+    const { body } = await singer.add("a");
+    await voter.command({ type: "vote", itemId: body.queue[0].id, vote: 1 });
+    clock += SEAT_IDLE_MS;
+    for (const guest of here) await guest.view();
+    clock += 1000;
+    expect((await late.join("Late")).status).toBe(200);
+    expect((await away.view()).body.you).toBeNull();
+    for (const guest of [singer, voter, ...here])
+      expect((await guest.view()).body.you).not.toBeNull();
+    expect((await host.view()).body.guests).toBe(MAX_MEMBERS - 1);
+    expect((await new Browser(host.code, "2.2.2.2").join()).status).toBe(409);
+  });
+
+  it("gives guests from before seats were recorded time to be seen", async () => {
+    const { host, guests, late } = await full();
+    store["seen"].clear();
+    clock += SEAT_IDLE_MS + 1;
+    expect((await late.join()).status).toBe(409);
+    clock += SEAT_IDLE_MS + 1;
+    for (const guest of guests.slice(1)) await guest.view();
+    expect((await late.join()).status).toBe(200);
+    expect((await guests[0].view()).body.you).toBeNull();
+    expect((await host.view()).status).toBe(200);
+  });
+
+  it("writes down a polling guest at most once a minute", async () => {
+    const { guest } = await party();
+    const id = guest.cookie.split(".")[1];
+    const seen = async () => (await store.lastSeen(guest.code)).get(id)!;
+    const joined = await seen();
+    clock += MARK_SEEN_EVERY_MS - 1;
+    await guest.view();
+    expect(await seen()).toEqual(joined);
+    clock += 1;
+    const { version } = (await guest.view()).body;
+    expect(await seen()).toEqual(new Date(clock));
+    expect((await guest.view(`?since=${version}`)).status).toBe(204);
   });
 });
 

@@ -16,7 +16,7 @@ import { FormError } from "@/components/ui/text-field";
 /**
  * A button that asks before it acts: tapping it opens an alert dialog with the consequence spelled
  * out, and only "confirm" runs `onConfirm`. Used for anything that is hard to undo (removing a
- * song). `onConfirm` returns an error message to show, or null when it worked.
+ * song, ending the party). `onConfirm` returns an error message to show, or null when it worked.
  */
 export function ConfirmButton({
   children,

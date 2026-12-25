@@ -1,10 +1,20 @@
-import { and, asc, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gte,
+  inArray,
+  lt,
+  notExists,
+  sql,
+} from "drizzle-orm";
 import type { Party } from "@/core";
 import type { Database } from "./db/client";
-import { rooms } from "./db/schema";
+import { rooms, seats } from "./db/schema";
 import type { PartyStore, StoredParty } from "./store";
 
-/** Postgres-backed PartyStore (table bonfire.rooms). */
+/** Postgres-backed PartyStore (tables bonfire.rooms and bonfire.seats). */
 export class DrizzleStore implements PartyStore {
   constructor(private readonly db: Database) {}
 
@@ -57,20 +67,42 @@ export class DrizzleStore implements PartyStore {
     return row?.value ?? 0;
   }
 
-  async deleteIdle(before: Date, limit?: number): Promise<number> {
-    if (limit === undefined) {
-      const deleted = await this.db
-        .delete(rooms)
-        .where(lt(rooms.updatedAt, before))
-        .returning({ code: rooms.code });
-      return deleted.length;
-    }
-    // Locks the chosen rows: Postgres rechecks updated_at after a wait, so a party saved just before
+  async delete(code: string): Promise<void> {
+    await this.db.delete(rooms).where(eq(rooms.code, code));
+  }
+
+  async deleteIdle(before: Date): Promise<number> {
+    const deleted = await this.db
+      .delete(rooms)
+      .where(lt(rooms.updatedAt, before))
+      .returning({ code: rooms.code });
+    return deleted.length;
+  }
+
+  async deleteUnused(before: Date, limit: number): Promise<number> {
+    // Locks the chosen rows: Postgres rechecks the conditions after a wait, so a party saved just before
     // is left alone.
     const stalest = this.db
       .select({ code: rooms.code })
       .from(rooms)
-      .where(lt(rooms.updatedAt, before))
+      .where(
+        and(
+          lt(rooms.updatedAt, before),
+          // The same rule as `isUnused` in the core.
+          sql`(${rooms.data}->>'joined')::int = 0`,
+          sql`${rooms.data}->'queue' = '[]'::jsonb`,
+          sql`${rooms.data}->>'current' is null`,
+          sql`${rooms.data}->>'started' = 'false'`,
+          notExists(
+            this.db
+              .select({ one: sql`1` })
+              .from(seats)
+              .where(
+                and(eq(seats.code, rooms.code), gte(seats.seenAt, before)),
+              ),
+          ),
+        ),
+      )
       .orderBy(asc(rooms.updatedAt))
       .limit(limit)
       .for("update", { skipLocked: true });
@@ -79,5 +111,24 @@ export class DrizzleStore implements PartyStore {
       .where(inArray(rooms.code, stalest))
       .returning({ code: rooms.code });
     return deleted.length;
+  }
+
+  async markSeen(code: string, memberIds: string[], at: Date): Promise<void> {
+    if (memberIds.length === 0) return;
+    // Selected from rooms, so a party that has just been deleted adds nothing.
+    await this.db.execute(sql`
+      insert into ${seats} (code, member_id, seen_at)
+      select ${rooms.code}, member_id, ${at.toISOString()}::timestamptz
+      from ${rooms}, jsonb_array_elements_text(${JSON.stringify(memberIds)}::text::jsonb) as member_id
+      where ${rooms.code} = ${code}
+      on conflict (code, member_id) do update set seen_at = excluded.seen_at`);
+  }
+
+  async lastSeen(code: string): Promise<Map<string, Date>> {
+    const rows = await this.db
+      .select({ memberId: seats.memberId, seenAt: seats.seenAt })
+      .from(seats)
+      .where(eq(seats.code, code));
+    return new Map(rows.map((row) => [row.memberId, row.seenAt]));
   }
 }

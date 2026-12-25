@@ -12,6 +12,7 @@ import { FormError } from "@/components/ui/text-field";
 import type { Track } from "@/core";
 import type { PlaybackStatus } from "@/player/playback";
 import type { ClientCommand, RoomView } from "@/server/service";
+import { GuestList } from "./guest-list";
 import { Invite } from "./invite";
 
 /**
@@ -28,6 +29,7 @@ export function HostView({
   search,
   onStart,
   onTapToPlay,
+  onEnd,
 }: {
   view: RoomView;
   offline: boolean;
@@ -39,6 +41,8 @@ export function HostView({
   search: (query: string) => Promise<Track[]>;
   onStart: () => Promise<string | null>;
   onTapToPlay: () => void;
+  /** Ends the party for everyone. */
+  onEnd: () => Promise<string | null>;
 }) {
   const { current } = view;
 
@@ -112,12 +116,29 @@ export function HostView({
         </section>
       </div>
 
-      <div className="border-t border-border pt-5">
+      <div className="grid grid-cols-1 content-start gap-6 border-t border-border pt-5">
         <AddSong
           add={add}
           search={view.canSearch ? search : null}
           buttonVariant="outline"
         />
+        <GuestList
+          guests={view.guestList ?? []}
+          onRemove={(memberId) => send({ type: "remove-guest", memberId })}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border pt-5">
+          <p className="min-w-0 flex-1 basis-60 text-muted-foreground">
+            Left alone, a party ends by itself after 48 hours.
+          </p>
+          <ConfirmButton
+            title="End the party?"
+            description="The music stops, everyone leaves, and the queue is gone for good."
+            confirmLabel="End party"
+            onConfirm={onEnd}
+          >
+            End party
+          </ConfirmButton>
+        </div>
       </div>
     </main>
   );

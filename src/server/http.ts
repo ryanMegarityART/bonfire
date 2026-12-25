@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { PartyError, type PartyErrorCode } from "@/core";
 import { normalizeRoomCode } from "@/lib/room-code";
 import { ApiError } from "./errors";
@@ -12,6 +13,7 @@ import {
 } from "./seat-token";
 import type { RoomService } from "./service";
 import { clientKey, createThrottle, type Throttle } from "./throttle";
+import type { UsageStore } from "./usage-store";
 import { parseAdd, parseCommand, parseJoin } from "./validation";
 
 /** Largest request body accepted, in bytes; real ones are a few hundred. */
@@ -25,7 +27,7 @@ const MINUTE = 60 * 1000;
  * enforce a total. The hard limits (parties, members, songs) are checked against the database.
  */
 export const ADDRESS_LIMITS = {
-  create: { limit: 10, windowMs: 60 * MINUTE },
+  /** Everyone at a party may arrive at once, from one address. */
   join: { limit: 150, windowMs: 10 * MINUTE },
   view: { limit: 3600, windowMs: MINUTE },
   command: { limit: 600, windowMs: MINUTE },
@@ -35,6 +37,9 @@ export const ADDRESS_LIMITS = {
   miss: { limit: 60, windowMs: 10 * MINUTE },
 } as const;
 
+/** Parties one address may start, counted in the database so it holds across servers. */
+export const CREATE_LIMIT = { limit: 10, windowMs: 60 * MINUTE } as const;
+
 /** Requests allowed per member, on top of the address limits, for the calls that reach YouTube. */
 export const MEMBER_LIMITS = {
   add: { limit: 12, windowMs: MINUTE },
@@ -43,10 +48,12 @@ export const MEMBER_LIMITS = {
 
 /** Settings for the HTTP layer. */
 export interface HttpConfig {
-  /** HMAC secret for seat cookies. */
+  /** HMAC secret for seat cookies and for hashing client addresses before they are stored. */
   secret: string;
   /** Add `Secure` to the seat cookie (true behind https). */
   secureCookies: boolean;
+  /** Counts what must hold across servers. */
+  usage: UsageStore;
   now?: () => number;
   /**
    * Skip the per-address limits for requests with no client address, instead of counting them all in
@@ -63,6 +70,7 @@ export interface HttpApi {
   view(request: Request, code: string): Promise<Response>;
   add(request: Request, code: string): Promise<Response>;
   search(request: Request, code: string): Promise<Response>;
+  /** Answers 204 when the command ended the party. */
   command(request: Request, code: string): Promise<Response>;
 }
 
@@ -145,6 +153,36 @@ export function createHttpApi(
   const addressKey = (request: Request) =>
     clientKey(request) ?? (config.addresslessUnlimited ? null : "no-address");
 
+  /** The client's address as a keyed hash, the only form that is stored; null when it is not limited. */
+  const addressHash = (request: Request) => {
+    const key = addressKey(request);
+    return key === null
+      ? null
+      : createHmac("sha256", config.secret)
+          .update(`address:${key}`)
+          .digest("base64url");
+  };
+
+  const limitCreate = async (request: Request) => {
+    const address = addressHash(request);
+    if (address === null) return;
+    const at = new Date(now());
+    // Hashed addresses are kept no longer than they are needed.
+    await config.usage.deleteExpired(at);
+    const allowed = await config.usage.take(
+      `create:${address}`,
+      CREATE_LIMIT.limit,
+      at,
+      new Date(at.getTime() + CREATE_LIMIT.windowMs),
+    );
+    if (!allowed)
+      throw new ApiError(
+        429,
+        "slow-down",
+        "That's a lot of new parties. Try again in an hour.",
+      );
+  };
+
   const limitAddress = (
     name: keyof typeof ADDRESS_LIMITS,
     request: Request,
@@ -203,7 +241,13 @@ export function createHttpApi(
       try {
         return await work(code, memberId);
       } catch (error) {
-        if (error instanceof ApiError && error.code === "no-room" && key)
+        // A browser with a seat is not guessing: its party has ended, as it has for everyone on that Wi-Fi.
+        if (
+          !memberId &&
+          key &&
+          error instanceof ApiError &&
+          error.code === "no-room"
+        )
           byAddress.miss.allow(key);
         throw error;
       }
@@ -222,11 +266,12 @@ export function createHttpApi(
     });
 
   const json = (body: unknown) => Response.json(body, { headers: NO_STORE });
+  const nothing = () => new Response(null, { status: 204, headers: NO_STORE });
 
   return {
     create: (request) =>
       guard(async () => {
-        limitAddress("create", request);
+        await limitCreate(request);
         const { code, memberId, view } = await service.create();
         return withSeat(view, code, memberId);
       }),
@@ -251,9 +296,7 @@ export function createHttpApi(
           memberId,
           since && /^\d{1,9}$/.test(since) ? Number(since) : undefined,
         );
-        return view
-          ? json(view)
-          : new Response(null, { status: 204, headers: NO_STORE });
+        return view ? json(view) : nothing();
       }),
 
     add: (request, raw) =>
@@ -269,14 +312,21 @@ export function createHttpApi(
         limitAddress("search", request);
         limitMember("search", memberId);
         const query = new URL(request.url).searchParams.get("q") ?? "";
-        return json({ tracks: await service.search(code, memberId, query) });
+        const tracks = await service.search(
+          code,
+          memberId,
+          query,
+          addressHash(request),
+        );
+        return json({ tracks });
       }),
 
     command: (request, raw) =>
       forMember(request, raw, async (code, memberId) => {
         limitAddress("command", request);
         const command = parseCommand(await readJson(request));
-        return json(await service.command(code, memberId, command));
+        const view = await service.command(code, memberId, command);
+        return view ? json(view) : nothing();
       }),
   };
 }

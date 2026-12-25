@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { roomApi } from "@/lib/api";
 import { rememberParty } from "@/lib/last-party";
 import { GuestView } from "./guest-view";
 import { JoinForm } from "./join-form";
-import { LoadingScreen, MessageScreen } from "./message-screen";
+import { LoadingScreen, MessageScreen, PartyOver } from "./message-screen";
 import { useRoom } from "./use-room";
 
 /** /room/:code on a guest's phone: joining, then the party. */
@@ -14,6 +14,9 @@ export function GuestScreen({ code }: { code: string }) {
   const joined = Boolean(view?.you);
   const isHost = view?.isHost ?? false;
   const gone = error !== null;
+  // Someone who was in and no longer is gave up their seat, or the host removed them.
+  const [wasIn, setWasIn] = useState(false);
+  if (joined && !wasIn) setWasIn(true);
 
   useEffect(() => {
     if (gone) rememberParty(null);
@@ -25,6 +28,7 @@ export function GuestScreen({ code }: { code: string }) {
     [code],
   );
 
+  if (error && view) return <PartyOver />;
   if (error)
     return (
       <MessageScreen title="No party here">
@@ -32,7 +36,7 @@ export function GuestScreen({ code }: { code: string }) {
       </MessageScreen>
     );
   if (!view) return <LoadingScreen offline={offline} />;
-  if (!view.you) return <JoinForm code={code} join={join} />;
+  if (!view.you) return <JoinForm code={code} join={join} wasIn={wasIn} />;
   return (
     <GuestView
       view={view}

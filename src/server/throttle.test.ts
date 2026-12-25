@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientKey, createThrottle } from "./throttle";
+import { clientKey, createThrottle, networkOf } from "./throttle";
 
 describe("throttle", () => {
   it("allows `limit` hits per window per key, then recovers", () => {
@@ -34,6 +34,20 @@ describe("throttle", () => {
         headers({ "x-real-ip": "2.2.2.2", "x-forwarded-for": "9.9.9.9" }),
       ),
     ).toBe("2.2.2.2");
+  });
+
+  it("counts an IPv6 address by its /64 network", () => {
+    for (const address of [
+      "2001:db8:1:2:3:4:5:6",
+      "2001:0DB8:0001:0002::1",
+      "2001:db8:1:2::192.0.2.1",
+    ])
+      expect(networkOf(address)).toBe("2001:db8:1:2::/64");
+    expect(networkOf("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+    expect(networkOf("::1")).toBe("0:0:0:0::/64");
+    expect(networkOf("::ffff:192.0.2.1")).toBe("192.0.2.1");
+    expect(networkOf("192.0.2.1")).toBe("192.0.2.1");
+    expect(networkOf("junk")).toBe("junk");
   });
 
   it("falls back to the last x-forwarded-for hop, ignoring client-supplied entries", () => {
