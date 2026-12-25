@@ -8,7 +8,12 @@ import {
 import { testTrack } from "@/core/testing";
 import { parseYouTubeLink } from "@/core/youtube-link";
 import { ROOM_IDLE_LIMIT_MS } from "./cleanup";
-import { createHttpApi, MEMBER_LIMITS, type HttpApi } from "./http";
+import {
+  ADDRESS_LIMITS,
+  createHttpApi,
+  MEMBER_LIMITS,
+  type HttpApi,
+} from "./http";
 import {
   createRoomService,
   EVICTABLE_AFTER_MS,
@@ -60,13 +65,19 @@ beforeEach(() => {
 /** One browser, keeping its cookies. */
 class Browser {
   cookie = "";
-  constructor(public code = "") {}
+  constructor(
+    public code = "",
+    private readonly address = "",
+  ) {}
 
   private request(body?: unknown, query = "") {
     return new Request(`https://bonfire.test/api${query}`, {
       method: body === undefined ? "GET" : "POST",
       body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { cookie: this.cookie },
+      headers: {
+        cookie: this.cookie,
+        ...(this.address ? { "x-real-ip": this.address } : {}),
+      },
     });
   }
   private async read(response: Response) {
@@ -290,8 +301,10 @@ describe("search", () => {
 describe("expiry and the cap on parties", () => {
   it("forgets a party nobody has touched for two days", async () => {
     const { host } = await party();
+    const { version } = (await host.view()).body;
     clock += ROOM_IDLE_LIMIT_MS + 1;
     expect((await host.view()).status).toBe(404);
+    expect((await host.view(`?since=${version}`)).status).toBe(404);
   });
 
   it("replaces the stalest quiet party at the cap, never a recent one", async () => {
@@ -308,6 +321,27 @@ describe("expiry and the cap on parties", () => {
     await new Browser().create();
     expect((await first.view()).status).toBe(404);
     expect((await second.view()).status).toBe(200);
+  });
+});
+
+describe("guessing codes", () => {
+  it("is cut off per address, without shutting out people already in", async () => {
+    const { host } = await party();
+    const guest = new Browser(host.code, "1.1.1.1");
+    await guest.join("Ada");
+    const guesser = new Browser("BCDFGH", "1.1.1.1");
+    const { limit, windowMs } = ADDRESS_LIMITS.miss;
+    for (let i = 0; i < limit; i++) {
+      const guess = i % 2 ? guesser.view() : guesser.join();
+      expect((await guess).status).toBe(404);
+    }
+    guesser.code = host.code;
+    expect((await guesser.view()).status).toBe(429);
+    expect((await guesser.join()).status).toBe(429);
+    expect((await guest.view()).status).toBe(200);
+    expect((await new Browser(host.code, "2.2.2.2").view()).status).toBe(200);
+    clock += windowMs + 1;
+    expect((await guesser.view()).status).toBe(200);
   });
 });
 

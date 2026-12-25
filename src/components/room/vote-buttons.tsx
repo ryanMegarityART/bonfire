@@ -50,7 +50,7 @@ export function VoteButtons({
   return (
     <div className="flex shrink-0 items-center">
       {button(1)}
-      <span className="min-w-7 text-center font-bold tabular-nums">
+      <span className="min-w-9 text-center font-bold tabular-nums">
         <span className="sr-only">Score </span>
         {score}
       </span>

@@ -75,18 +75,6 @@ export function readCookie(
 }
 
 /** Builds the Set-Cookie value that stores a seat token (7 days, httpOnly, same-site). */
-/** A Set-Cookie that clears the seat cookie for `code`, so the browser forgets a seat it gave up. */
-export function clearSeatCookie(code: string, secure: boolean): string {
-  return [
-    `${seatCookieName(code)}=`,
-    "Path=/",
-    "Max-Age=0",
-    "HttpOnly",
-    "SameSite=Lax",
-    ...(secure ? ["Secure"] : []),
-  ].join("; ");
-}
-
 export function seatCookie(
   code: string,
   token: string,

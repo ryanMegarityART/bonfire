@@ -31,6 +31,8 @@ export const ADDRESS_LIMITS = {
   command: { limit: 600, windowMs: MINUTE },
   add: { limit: 60, windowMs: MINUTE },
   search: { limit: 30, windowMs: MINUTE },
+  /** Codes with no party. The code is a party's only secret, so guessing has to be slow. */
+  miss: { limit: 60, windowMs: 10 * MINUTE },
 } as const;
 
 /** Requests allowed per member, on top of the address limits, for the calls that reach YouTube. */
@@ -139,22 +141,20 @@ export function createHttpApi(
   const slowDown = () =>
     new ApiError(429, "slow-down", "That's a lot at once. Wait a minute.");
 
+  // No address (never on Vercel, which always sets it): one shared bucket, except in local development.
+  const addressKey = (request: Request) =>
+    clientKey(request) ?? (config.addresslessUnlimited ? null : "no-address");
+
   const limitAddress = (
     name: keyof typeof ADDRESS_LIMITS,
     request: Request,
   ) => {
-    // No address (never on Vercel, which always sets it): one shared bucket, except in local development.
-    const key =
-      clientKey(request) ?? (config.addresslessUnlimited ? null : "no-address");
+    const key = addressKey(request);
     if (key !== null && !byAddress[name].allow(key)) throw slowDown();
   };
 
-  const limitMember = (
-    name: keyof typeof MEMBER_LIMITS,
-    memberId: string | null,
-  ) => {
-    // Someone without a seat is refused by the service before it does any work.
-    if (memberId && !byMember[name].allow(memberId)) throw slowDown();
+  const limitMember = (name: keyof typeof MEMBER_LIMITS, memberId: string) => {
+    if (!byMember[name].allow(memberId)) throw slowDown();
   };
 
   const memberIdFrom = (request: Request, code: string) =>
@@ -184,6 +184,43 @@ export function createHttpApi(
     }
   };
 
+  /**
+   * `guard` for a request about one party: `work` gets its code and this browser's member id. An address
+   * that keeps asking for parties that do not exist is refused, except by browsers with a seat, so a
+   * guesser on the party's Wi-Fi cannot shut out the people already in.
+   */
+  const forParty = (
+    request: Request,
+    raw: string,
+    work: (code: string, memberId: string | null) => Promise<Response>,
+  ) =>
+    guard(async () => {
+      const code = roomCode(raw);
+      const memberId = memberIdFrom(request, code);
+      const key = addressKey(request);
+      if (!memberId && key !== null && byAddress.miss.full(key))
+        throw slowDown();
+      try {
+        return await work(code, memberId);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "no-room" && key)
+          byAddress.miss.allow(key);
+        throw error;
+      }
+    });
+
+  /** `forParty` for browsers with a seat only: anyone else is refused before any work is done. */
+  const forMember = (
+    request: Request,
+    raw: string,
+    work: (code: string, memberId: string) => Promise<Response>,
+  ) =>
+    forParty(request, raw, async (code, memberId) => {
+      if (!memberId)
+        throw new ApiError(403, "not-in-room", "Join the party first.");
+      return work(code, memberId);
+    });
+
   const json = (body: unknown) => Response.json(body, { headers: NO_STORE });
 
   return {
@@ -195,25 +232,23 @@ export function createHttpApi(
       }),
 
     join: (request, raw) =>
-      guard(async () => {
-        const code = roomCode(raw);
-        const { memberId, view } = await service.join(
+      forParty(request, raw, async (code, memberId) => {
+        const seat = await service.join(
           code,
           parseJoin(await readJson(request)),
-          memberIdFrom(request, code),
+          memberId,
           () => limitAddress("join", request),
         );
-        return withSeat(view, code, memberId);
+        return withSeat(seat.view, code, seat.memberId);
       }),
 
     view: (request, raw) =>
-      guard(async () => {
-        const code = roomCode(raw);
+      forParty(request, raw, async (code, memberId) => {
         limitAddress("view", request);
         const since = new URL(request.url).searchParams.get("since");
         const view = await service.view(
           code,
-          memberIdFrom(request, code),
+          memberId,
           since && /^\d{1,9}$/.test(since) ? Number(since) : undefined,
         );
         return view
@@ -222,9 +257,7 @@ export function createHttpApi(
       }),
 
     add: (request, raw) =>
-      guard(async () => {
-        const code = roomCode(raw);
-        const memberId = memberIdFrom(request, code);
+      forMember(request, raw, async (code, memberId) => {
         limitAddress("add", request);
         limitMember("add", memberId);
         const link = parseAdd(await readJson(request));
@@ -232,9 +265,7 @@ export function createHttpApi(
       }),
 
     search: (request, raw) =>
-      guard(async () => {
-        const code = roomCode(raw);
-        const memberId = memberIdFrom(request, code);
+      forMember(request, raw, async (code, memberId) => {
         limitAddress("search", request);
         limitMember("search", memberId);
         const query = new URL(request.url).searchParams.get("q") ?? "";
@@ -242,13 +273,10 @@ export function createHttpApi(
       }),
 
     command: (request, raw) =>
-      guard(async () => {
-        const code = roomCode(raw);
+      forMember(request, raw, async (code, memberId) => {
         limitAddress("command", request);
         const command = parseCommand(await readJson(request));
-        return json(
-          await service.command(code, memberIdFrom(request, code), command),
-        );
+        return json(await service.command(code, memberId, command));
       }),
   };
 }

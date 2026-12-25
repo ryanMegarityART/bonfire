@@ -122,9 +122,11 @@ describe.skipIf(skipReason !== null)(
         "updatedAt",
         expect.any(Date),
       );
-      expect(await store.version("BCDFGH")).toBe(0);
+      expect(await store.version("BCDFGH", new Date(0))).toBe(0);
       expect(await store.get("HJKMNP")).toBeNull();
-      expect(await store.version("HJKMNP")).toBeNull();
+      expect(await store.version("HJKMNP", new Date(0))).toBeNull();
+      const later = new Date(Date.now() + 60_000);
+      expect(await store.version("BCDFGH", later)).toBeNull();
     });
 
     it("saves only over the version that was read", async () => {

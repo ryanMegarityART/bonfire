@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { Party } from "@/core";
 import type { Database } from "./db/client";
 import { rooms } from "./db/schema";
@@ -20,11 +20,11 @@ export class DrizzleStore implements PartyStore {
     return row ?? null;
   }
 
-  async version(code: string): Promise<number | null> {
+  async version(code: string, since: Date): Promise<number | null> {
     const [row] = await this.db
       .select({ version: rooms.version })
       .from(rooms)
-      .where(eq(rooms.code, code));
+      .where(and(eq(rooms.code, code), gte(rooms.updatedAt, since)));
     return row?.version ?? null;
   }
 

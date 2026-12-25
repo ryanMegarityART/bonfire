@@ -43,7 +43,7 @@ export function HostView({
   const { current } = view;
 
   return (
-    <main className="safe-x safe-top safe-bottom mx-auto grid w-full max-w-[110rem] grid-cols-1 content-start gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(22rem,1fr)]">
+    <main className="safe-x safe-top safe-bottom mx-auto grid w-full max-w-[110rem] grid-cols-1 content-start gap-x-10 gap-y-6 lg:grid-rows-[auto_auto_1fr] lg:grid-cols-[minmax(0,1.65fr)_minmax(22rem,1fr)]">
       <header className="flex items-center justify-between gap-4 lg:col-span-2">
         <Brand />
         <p className="text-muted-foreground 2xl:text-xl">
@@ -74,16 +74,9 @@ export function HostView({
             <StatusLine status={status} onTapToPlay={onTapToPlay} />
           </div>
         ) : null}
-        <div className="border-t border-border pt-5">
-          <AddSong
-            add={add}
-            search={view.canSearch ? search : null}
-            buttonVariant="outline"
-          />
-        </div>
       </div>
 
-      <div className="grid grid-cols-1 content-start gap-8">
+      <div className="grid grid-cols-1 content-start gap-8 lg:row-span-2">
         <Invite code={view.code} />
         <section aria-labelledby="queue-title">
           <h2 id="queue-title" className="text-xl font-bold 2xl:text-3xl">
@@ -117,6 +110,14 @@ export function HostView({
             </p>
           )}
         </section>
+      </div>
+
+      <div className="border-t border-border pt-5">
+        <AddSong
+          add={add}
+          search={view.canSearch ? search : null}
+          buttonVariant="outline"
+        />
       </div>
     </main>
   );

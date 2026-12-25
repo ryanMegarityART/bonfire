@@ -51,7 +51,7 @@ npm run test:e2e      # a host and two guests in a real browser, with YouTube fa
 
 ## Going live
 
-Not done yet. From the main checkout, after merging:
+From the main checkout:
 
 ```sh
 # 1. The Vercel project. Set nothing else by hand: vercel.json has the framework, region and cron.

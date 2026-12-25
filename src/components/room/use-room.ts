@@ -45,10 +45,11 @@ export function useRoom(
   useEffect(() => {
     let stopped = false;
     let polling = false;
+    let gone = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function poll() {
-      if (polling || stopped) return;
+      if (polling || stopped || gone) return;
       clearTimeout(timer);
       if (document.hidden && !whileHidden && latest.current) return;
       polling = true;
@@ -63,12 +64,13 @@ export function useRoom(
           e.status >= 400 &&
           e.status < 500 &&
           e.status !== 429
-        )
+        ) {
+          gone = true;
           setError(e);
-        else setOffline(true);
+        } else setOffline(true);
       } finally {
         polling = false;
-        if (!stopped) timer = setTimeout(poll, POLL_MS);
+        if (!stopped && !gone) timer = setTimeout(poll, POLL_MS);
       }
     }
 

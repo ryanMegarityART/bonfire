@@ -10,8 +10,11 @@ export interface StoredParty {
 /** Where parties live: Postgres in production (DrizzleStore), memory in tests and database-less dev. */
 export interface PartyStore {
   get(code: string): Promise<StoredParty | null>;
-  /** Just the version, so a poll that finds nothing new stays cheap; null when there is no such party. */
-  version(code: string): Promise<number | null>;
+  /**
+   * Just the version, so a poll that finds nothing new stays cheap; null when there is no such party, or
+   * it has not changed since `since` (it has expired).
+   */
+  version(code: string, since: Date): Promise<number | null>;
   /** Inserts a new party at version 0; false when the code is taken. */
   create(party: Party): Promise<boolean>;
   /** Saves `party` if the stored version is still `expectedVersion`; the new version, or null on a conflict. */
@@ -33,8 +36,9 @@ export class MemoryStore implements PartyStore {
     return row ? structuredClone(row) : null;
   }
 
-  async version(code: string) {
-    return this.rows.get(code)?.version ?? null;
+  async version(code: string, since: Date) {
+    const row = this.rows.get(code);
+    return row && row.updatedAt >= since ? row.version : null;
   }
 
   async create(party: Party) {

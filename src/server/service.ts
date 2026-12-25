@@ -44,7 +44,10 @@ export interface ServiceDeps {
   maxRooms?: number;
 }
 
-/** Most parties stored at once, across all servers: keeps the shared database small if someone scripts creates. */
+/**
+ * Most parties stored at once, across all servers: keeps the shared database small if someone scripts
+ * creates. Counting and creating are separate steps, so a burst can pass it by a few.
+ */
 export const MAX_ROOMS = 200;
 
 /**
@@ -131,10 +134,12 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     canSearch: deps.search !== null,
   });
 
+  const expiredBefore = () => new Date(now() - ROOM_IDLE_LIMIT_MS);
+
   async function load(code: string) {
     const stored = await store.get(code);
     // Expired parties are gone at once, not only when the daily cleanup deletes them.
-    if (!stored || stored.updatedAt.getTime() < now() - ROOM_IDLE_LIMIT_MS)
+    if (!stored || stored.updatedAt < expiredBefore())
       throw new ApiError(
         404,
         "no-room",
@@ -208,7 +213,10 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     },
 
     async view(code, memberId, since) {
-      if (since !== undefined && (await store.version(code)) === since)
+      if (
+        since !== undefined &&
+        (await store.version(code, expiredBefore())) === since
+      )
         return null;
       const { party, version } = await load(code);
       return view(party, version, memberId);
