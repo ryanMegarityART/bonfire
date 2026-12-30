@@ -18,6 +18,11 @@ const commandSchema = z.discriminatedUnion("type", [
     reason: z.enum(["ended", "skipped", "unplayable"]),
   }),
   z.object({ type: z.literal("remove"), itemId }),
+  z.object({
+    type: z.literal("remove-guest"),
+    memberId: z.string().min(1).max(64),
+  }),
+  z.object({ type: z.literal("end") }),
 ]);
 
 /** Checks untrusted JSON against `schema`; throws a 400 ApiError naming the problem. */

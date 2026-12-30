@@ -47,6 +47,8 @@ export function Gallery({ screen }: { screen: string }) {
       search={noTracks}
       onStart={nothing}
       onTapToPlay={() => {}}
+      onTakeOver={fixture.playingElsewhere ? () => {} : null}
+      onEnd={nothing}
     />
   );
 }

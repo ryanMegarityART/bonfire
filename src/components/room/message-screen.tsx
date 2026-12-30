@@ -38,3 +38,14 @@ export function LoadingScreen({ offline }: { offline: boolean }) {
     </main>
   );
 }
+
+/** Shown when a party this browser was in is no longer there. */
+export function PartyOver() {
+  return (
+    <MessageScreen title="The party is over">
+      <p className="text-lg text-muted-foreground">
+        Thanks for coming. You can start another one any time.
+      </p>
+    </MessageScreen>
+  );
+}

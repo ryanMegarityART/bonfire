@@ -16,7 +16,8 @@ import { FormError } from "@/components/ui/text-field";
 /**
  * A button that asks before it acts: tapping it opens an alert dialog with the consequence spelled
  * out, and only "confirm" runs `onConfirm`. Used for anything that is hard to undo (removing a
- * song). `onConfirm` returns an error message to show, or null when it worked.
+ * song, ending the party). `onConfirm` returns an error message to show, or null when it worked; after an
+ * error (or a rejection) the dialog stays open to try again.
  */
 export function ConfirmButton({
   children,
@@ -46,7 +47,14 @@ export function ConfirmButton({
 
   async function confirm() {
     setPending(true);
-    const problem = await onConfirm();
+    setError(null);
+    let problem: string | null;
+    try {
+      problem = await onConfirm();
+    } catch (e) {
+      console.error(`"${confirmLabel}" failed:`, e);
+      problem = "That didn't work. Try again.";
+    }
     setPending(false);
     setError(problem);
     if (!problem) setOpen(false);

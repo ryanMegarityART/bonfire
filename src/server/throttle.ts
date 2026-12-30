@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 /** A per-key sliding-window rate limiter. */
 export interface Throttle {
   /** Records one hit for `key`; returns false when it is over the limit. */
@@ -46,7 +48,28 @@ export function createThrottle(options: {
 }
 
 /**
- * Best-guess client address. Prefers the headers Vercel sets itself
+ * What to count `address` under: an IPv4 address itself, and the /64 network of an IPv6 address, because one
+ * home or phone has a whole /64 and changes address within it. Anything else is returned as it is.
+ */
+export function networkOf(address: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return mapped[1];
+  if (isIP(address) !== 6) return address;
+  const [head, tail] = address.split("%")[0].toLowerCase().split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const after = tail ? tail.split(":") : [];
+    // A dotted IPv4 ending stands for two groups.
+    const width = after.length + (tail.includes(".") ? 1 : 0);
+    while (groups.length + width < 8) groups.push("0");
+    groups.push(...after);
+  }
+  const network = groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16));
+  return `${network.join(":")}::/64`;
+}
+
+/**
+ * Best-guess client address (its network, for IPv6: see `networkOf`). Prefers the headers Vercel sets itself
  * (`x-vercel-forwarded-for`, `x-real-ip`), which a caller cannot forge. Falls
  * back to the LAST `x-forwarded-for` entry, the one added by the nearest
  * proxy: earlier entries are whatever the client claimed. Null when there is
@@ -57,7 +80,8 @@ export function clientKey(request: Request): string | null {
   const trusted =
     request.headers.get("x-vercel-forwarded-for") ??
     request.headers.get("x-real-ip");
-  if (trusted?.trim()) return trusted.split(",")[0].trim();
+  if (trusted?.trim()) return networkOf(trusted.split(",")[0].trim());
   const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded?.split(",").at(-1)?.trim() || null;
+  const last = forwarded?.split(",").at(-1)?.trim();
+  return last ? networkOf(last) : null;
 }

@@ -10,9 +10,12 @@ import { MAX_NAME_LENGTH } from "@/core";
 export function JoinForm({
   code,
   join,
+  wasIn = false,
 }: {
   code: string;
   join: (name: string) => Promise<string | null>;
+  /** This phone was in the party and has lost its place, so say why the form is back. */
+  wasIn?: boolean;
 }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +34,9 @@ export function JoinForm({
       <div className="grid gap-2">
         <h1 className="text-3xl font-bold">Join party {code}</h1>
         <p className="text-lg text-muted-foreground">
-          Add songs and vote on what plays next. No account needed.
+          {wasIn
+            ? "You're no longer in this party. Join again to add songs and vote."
+            : "Add songs and vote on what plays next. No account needed."}
         </p>
       </div>
       <form onSubmit={submit} className="grid gap-4">

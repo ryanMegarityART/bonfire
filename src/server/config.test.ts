@@ -10,6 +10,8 @@ it("keeps rooms in memory only in local development", () => {
 
 it("is never local development on Vercel by accident", () => {
   expect(isLocalDev({ NODE_ENV: "development", VERCEL: "1" })).toBe(false);
+  expect(isLocalDev({ BONFIRE_DEV: "1", VERCEL: "1" })).toBe(false);
+  expect(isLocalDev({ BONFIRE_DEV: "1" })).toBe(true);
 });
 
 it("fakes YouTube only in local development", () => {

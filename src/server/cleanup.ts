@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { PartyStore } from "./store";
+import type { UsageStore } from "./usage-store";
 
 /** Rooms untouched for this long have expired: long enough to set a party up the evening before. */
 export const ROOM_IDLE_LIMIT_MS = 48 * 60 * 60 * 1000;
@@ -17,6 +18,8 @@ function sameSecret(given: string, expected: string): boolean {
 export function createCleanupHandler(options: {
   secret: () => string | undefined;
   store: () => PartyStore;
+  /** Counters and cached searches; expired ones go too. */
+  usage: () => UsageStore;
   now?: () => number;
 }): (request: Request) => Promise<Response> {
   return async (request) => {
@@ -51,6 +54,7 @@ export function createCleanupHandler(options: {
     const deleted = await options
       .store()
       .deleteIdle(new Date(now - ROOM_IDLE_LIMIT_MS));
+    await options.usage().deleteExpired(new Date(now));
     return Response.json({ deleted });
   };
 }

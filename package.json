@@ -59,6 +59,7 @@
       "routes": [
         "/",
         "/qa/host",
+        "/qa/host-elsewhere",
         "/qa/host-start",
         "/qa/host-empty",
         "/qa/join",

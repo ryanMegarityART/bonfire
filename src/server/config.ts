@@ -7,13 +7,13 @@ export function databaseUrl(env: EnvVars = process.env): string | undefined {
 }
 
 /**
- * True only when development is set explicitly: BONFIRE_DEV=1, or NODE_ENV=development (which `next dev`
- * sets) outside Vercel. The only place the in-memory store, the dev secret, fake YouTube and unlimited
+ * True only outside Vercel, and only when development is set explicitly: BONFIRE_DEV=1, or
+ * NODE_ENV=development (which `next dev` sets). The only place the in-memory store, the dev secret, fake YouTube and unlimited
  * address-less requests are allowed. Fails closed: an unset or unknown NODE_ENV is not local development.
  */
 export function isLocalDev(env: EnvVars = process.env): boolean {
   return (
-    env.BONFIRE_DEV === "1" || (!env.VERCEL && env.NODE_ENV === "development")
+    !env.VERCEL && (env.BONFIRE_DEV === "1" || env.NODE_ENV === "development")
   );
 }
 

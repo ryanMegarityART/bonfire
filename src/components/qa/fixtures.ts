@@ -55,6 +55,7 @@ const party: RoomView = {
   isHost: false,
   you: { name: "Ben", waiting: 1 },
   guests: 9,
+  guestList: null,
   started: true,
   paused: false,
   current: item("q0", "Smoke Signals", "Copper & Pine", "Ada", 0),
@@ -63,21 +64,56 @@ const party: RoomView = {
   canSearch: false,
 };
 
-const host = { isHost: true, you: { name: "Host", waiting: 0 } };
+const host = {
+  isHost: true,
+  you: { name: "Host", waiting: 0 },
+  guestList: [
+    ["Ada", 1],
+    ["Ben", 1],
+    ["Chloe", 1],
+    ["Guest 4", 1],
+    ["Bartholomew Longname", 0],
+    ["Guest 6", 0],
+    ["Guest 7", 1],
+    ["Zoë", 0],
+    ["Guest 9", 0],
+  ].map(([name, waiting], i) => ({
+    id: `m${i}`,
+    name: String(name),
+    waiting: Number(waiting),
+  })),
+};
 
 /** Made-up parties for /qa/<screen>. */
 export const FIXTURES: Record<
   string,
-  { screen: "host" | "guest" | "join"; view: RoomView }
+  {
+    screen: "host" | "guest" | "join";
+    view: RoomView;
+    /** The host screen while another tab plays the music. */
+    playingElsewhere?: boolean;
+  }
 > = {
   host: { screen: "host", view: { ...party, ...host } },
+  "host-elsewhere": {
+    screen: "host",
+    view: { ...party, ...host },
+    playingElsewhere: true,
+  },
   "host-start": {
     screen: "host",
     view: { ...party, ...host, started: false, current: null },
   },
   "host-empty": {
     screen: "host",
-    view: { ...party, ...host, current: null, queue: [], guests: 0 },
+    view: {
+      ...party,
+      ...host,
+      current: null,
+      queue: [],
+      guests: 0,
+      guestList: [],
+    },
   },
   join: { screen: "join", view: { ...party, you: null } },
   guest: { screen: "guest", view: party },
