@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseYouTubeLink } from "./youtube-link";
+import { looksLikeLink, parseYouTubeLink } from "./youtube-link";
 
 const ID = "dQw4w9WgXcQ";
 
@@ -50,4 +50,17 @@ describe("parseYouTubeLink", () => {
   ])("refuses %j", (text) => {
     expect(parseYouTubeLink(text)).toBeNull();
   });
+});
+
+it.each([
+  ["https://youtu.be/dQw4w9WgXcQ", true],
+  ["youtube.com/playlist?list=PL123", true],
+  ["Listen to this https://example.com/song", true],
+  ["www.example.com", true],
+  ["low tide marisol vega", false],
+  ["youtube", false],
+  ["AC/DC", false],
+  ["", false],
+])("tells a link from words to search for: %s", (text, expected) => {
+  expect(looksLikeLink(text)).toBe(expected);
 });

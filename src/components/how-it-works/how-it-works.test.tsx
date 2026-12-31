@@ -103,6 +103,17 @@ describe("HowItWorksOffer", () => {
     expect(screen.queryByText(/New to Bonfire/)).toBeNull();
   });
 
+  it("on a phone is one row that opens the video where it is told to", async () => {
+    screenLike({ portrait: true });
+    const { HowItWorksOffer } = await import("./how-it-works");
+    const onWatch = vi.fn();
+    render(<HowItWorksOffer onWatch={onWatch} />);
+    fireEvent.click(screen.getByRole("button", { name: /See how it works/ }));
+    expect(onWatch).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/New here/)).toBeNull();
+  });
+
   it("opens the video from the offer", async () => {
     screenLike({});
     const { HowItWorksOffer } = await import("./how-it-works");

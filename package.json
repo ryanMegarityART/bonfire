@@ -66,6 +66,10 @@
         "/qa/host-elsewhere",
         "/qa/host-start",
         "/qa/host-empty",
+        "/qa/host-new",
+        "/qa/host-add",
+        "/qa/host-tv",
+        "/qa/host-more",
         "/qa/join",
         "/qa/guest",
         "/qa/guest-empty",
@@ -74,7 +78,7 @@
         "/qa/tv-play",
         "/tv"
       ],
-      "maxRoutes": 12
+      "maxRoutes": 16
     }
   },
   "description": "Party rooms: one screen plays the music, guests add songs and vote from their phones."

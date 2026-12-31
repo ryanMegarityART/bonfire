@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRightIcon, ScanLineIcon, TvIcon } from "lucide-react";
+import { ScanLineIcon } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -22,19 +22,16 @@ import { FormError, TextField } from "@/components/ui/text-field";
 import { screenCodeIn, spacedScreenCode } from "@/lib/screen-code";
 
 /**
- * "Play on a TV or laptop": the host opens /tv on the big screen and scans its code with this phone, or
- * types it. Asks before moving the music, naming the party, so a mistyped code cannot send it to a
+ * Moving the music to a TV or laptop: the host opens /tv on the big screen and scans its code with this
+ * phone, or types it. Asks before moving the music, naming the party, so a mistyped code cannot send it to a
  * stranger's screen unnoticed.
  */
 export function PlayOnTv({
   code,
-  defaultOpen,
   link,
 }: {
   /** The party's code, shown in the confirmation. */
   code: string;
-  /** Open at first: on a phone, where playing elsewhere matters most. */
-  defaultOpen: boolean;
   /** Resolves to a message for the host, or null when the music has moved. */
   link: (screenCode: string) => Promise<string | null>;
 }) {
@@ -53,17 +50,9 @@ export function PlayOnTv({
   }
 
   return (
-    <details className="group" open={defaultOpen}>
-      <summary className="flex min-h-12 w-fit cursor-pointer list-none items-center gap-2 rounded-lg text-lg font-bold outline-none focus-visible:ring-3 focus-visible:ring-ring/60 2xl:text-2xl [&::-webkit-details-marker]:hidden">
-        <ChevronRightIcon
-          aria-hidden
-          className="size-5 transition-transform group-open:rotate-90"
-        />
-        <TvIcon aria-hidden className="size-5" />
-        Play on a TV or laptop
-      </summary>
-      <div className="mt-2 grid max-w-xl gap-4">
-        <ol className="grid list-decimal gap-1 pl-6 text-lg text-muted-foreground marker:font-bold marker:text-foreground">
+    <>
+      <div className="grid max-w-xl gap-3 lg:gap-4">
+        <ol className="grid list-decimal gap-1 pl-6 text-muted-foreground marker:font-bold marker:text-foreground lg:text-lg">
           <li>
             On the TV, open{" "}
             <span className="font-bold break-all text-foreground">
@@ -89,26 +78,20 @@ export function PlayOnTv({
             Scan the TV&rsquo;s code
           </Button>
         ) : null}
-        <form
-          onSubmit={submit}
-          noValidate
-          className="flex flex-wrap items-end gap-3"
-        >
-          <div className="min-w-0 flex-1 basis-48">
-            <TextField
-              label="Code on the TV"
-              value={typed}
-              onChange={(e) => {
-                setTyped(e.target.value);
-                setError(null);
-              }}
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={9}
-              className="tracking-[0.2em] tabular-nums"
-            />
-          </div>
-          <Button type="submit" size="lg">
+        <form onSubmit={submit} noValidate className="flex items-end gap-2">
+          <TextField
+            label="Code on the TV"
+            value={typed}
+            onChange={(e) => {
+              setTyped(e.target.value);
+              setError(null);
+            }}
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={9}
+            className="tracking-[0.2em] tabular-nums"
+          />
+          <Button type="submit" size="lg" className="px-4">
             Play it there
           </Button>
         </form>
@@ -136,7 +119,7 @@ export function PlayOnTv({
           return problem;
         }}
       />
-    </details>
+    </>
   );
 }
 
@@ -159,13 +142,13 @@ export function ConfirmMove({
     <AlertDialog
       open={screenCode !== null}
       onOpenChange={(open) => {
-        if (!open) {
+        if (!open && !pending) {
           setError(null);
           onClose();
         }
       }}
     >
-      <AlertDialogContent className="max-h-[calc(100dvh-var(--safe-top)-var(--safe-bottom)-2rem)] overflow-y-auto border border-border p-5 ring-0">
+      <AlertDialogContent className="max-h-[calc(100%-var(--safe-bottom)-1rem)] overflow-y-auto border border-border p-5 ring-0">
         <AlertDialogHeader>
           <AlertDialogTitle className="text-2xl font-bold">
             Play party {code} on the TV?
@@ -179,8 +162,8 @@ export function ConfirmMove({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <FormError message={error} />
-        <AlertDialogFooter className="-mx-5 -mb-5 border-border bg-surface p-5">
-          <AlertDialogCancel variant="outline" size="md">
+        <AlertDialogFooter className="-mx-5 -mb-5 flex-row justify-end border-border bg-surface px-5 py-3">
+          <AlertDialogCancel variant="outline" size="md" disabled={pending}>
             Cancel
           </AlertDialogCancel>
           <Button
@@ -245,7 +228,7 @@ function useCanScan(): boolean {
   return can;
 }
 
-/** The back camera, full screen, until it sees a TV's code. */
+/** The back camera until it sees a TV's code, over the sheet it was opened in or else the whole page. */
 function Scanner({
   onFound,
   onClose,

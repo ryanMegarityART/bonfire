@@ -17,7 +17,8 @@ import { FormError } from "@/components/ui/text-field";
  * A button that asks before it acts: tapping it opens an alert dialog with the consequence spelled
  * out, and only "confirm" runs `onConfirm`. Used for anything that is hard to undo (removing a
  * song, ending the party). `onConfirm` returns an error message to show, or null when it worked; after an
- * error (or a rejection) the dialog stays open to try again.
+ * error (or a rejection) the dialog stays open to try again. While it runs, Cancel, Esc and taps outside do
+ * nothing: closing would not undo it.
  */
 export function ConfirmButton({
   children,
@@ -74,8 +75,13 @@ export function ConfirmButton({
       >
         {children}
       </Button>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent className="max-h-[calc(100dvh-var(--safe-top)-var(--safe-bottom)-2rem)] overflow-y-auto border border-border p-5 ring-0">
+      <AlertDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!pending) setOpen(next);
+        }}
+      >
+        <AlertDialogContent className="max-h-[calc(100%-var(--safe-bottom)-1rem)] overflow-y-auto border border-border p-5 ring-0">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-2xl font-bold">
               {title}
@@ -85,8 +91,8 @@ export function ConfirmButton({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <FormError message={error} />
-          <AlertDialogFooter className="-mx-5 -mb-5 border-border bg-surface p-5">
-            <AlertDialogCancel variant="outline" size="md">
+          <AlertDialogFooter className="-mx-5 -mb-5 flex-row justify-end border-border bg-surface px-5 py-3">
+            <AlertDialogCancel variant="outline" size="md" disabled={pending}>
               Cancel
             </AlertDialogCancel>
             <Button variant="danger" pending={pending} onClick={confirm}>

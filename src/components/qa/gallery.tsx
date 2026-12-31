@@ -3,10 +3,10 @@
 import { HostView } from "@/components/host/host-view";
 import { GuestView } from "@/components/room/guest-view";
 import { JoinForm } from "@/components/room/join-form";
-import { FIXTURES } from "./fixtures";
+import { FIXTURES, FOUND } from "./fixtures";
 
 const nothing = async () => null;
-const noTracks = async () => [];
+const someTracks = async () => FOUND;
 
 /** Renders one made-up party with the real components; every action does nothing. */
 export function Gallery({ screen }: { screen: string }) {
@@ -27,7 +27,7 @@ export function Gallery({ screen }: { screen: string }) {
         offline={false}
         send={nothing}
         add={nothing}
-        search={noTracks}
+        search={someTracks}
       />
     );
   return (
@@ -44,9 +44,10 @@ export function Gallery({ screen }: { screen: string }) {
       }
       send={nothing}
       add={nothing}
-      search={noTracks}
+      search={someTracks}
       onStart={nothing}
       onTapToPlay={() => {}}
+      initialSheet={fixture.sheet}
       isPhone={fixture.isPhone ?? false}
       onTakeOver={fixture.playingElsewhere ? () => {} : null}
       onLink={nothing}

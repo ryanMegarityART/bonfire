@@ -43,6 +43,19 @@ function idFromUrl(text: string): string | null {
 }
 
 /**
+ * Whether `text` is meant as a link rather than as words to search for: any web address, or a bare YouTube
+ * one, whether or not a song can be found in it.
+ */
+export function looksLikeLink(text: string): boolean {
+  return (
+    parseYouTubeLink(text) !== null ||
+    /(^|\s)(https?:\/\/|www\.|([a-z]+\.)?youtube\.com\/|youtu\.be\/)/i.test(
+      text,
+    )
+  );
+}
+
+/**
  * The video id in a pasted youtube.com, youtu.be, Shorts or music.youtube.com link, also when the link
  * sits inside shared text ("Listen to this https://youtu.be/…"). Null for anything else, playlists and
  * channels included. Only the id is ever used: nothing fetches the pasted URL.

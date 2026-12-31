@@ -32,3 +32,24 @@ it("stays open after a failure, says so, and works on the next try", async () =>
   expect(onConfirm).toHaveBeenCalledTimes(3);
   vi.restoreAllMocks();
 });
+
+it("stays open while its work runs, whatever is pressed", async () => {
+  let finish: (problem: string | null) => void = () => {};
+  render(
+    <ConfirmButton
+      title="End the party?"
+      description="It is gone for good."
+      confirmLabel="Yes, end it"
+      onConfirm={() => new Promise((resolve) => (finish = resolve))}
+    >
+      End party
+    </ConfirmButton>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "End party" }));
+  fireEvent.click(screen.getByRole("button", { name: "Yes, end it" }));
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+  expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  finish(null);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+});
