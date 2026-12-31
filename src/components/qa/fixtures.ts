@@ -62,10 +62,15 @@ const party: RoomView = {
   queue: QUEUE,
   notice: null,
   canSearch: false,
+  isPlayer: false,
+  onScreen: false,
+  volume: 100,
+  position: null,
 };
 
 const host = {
   isHost: true,
+  isPlayer: true,
   you: { name: "Host", waiting: 0 },
   guestList: [
     ["Ada", 1],
@@ -92,6 +97,8 @@ export const FIXTURES: Record<
     view: RoomView;
     /** The host screen while another tab plays the music. */
     playingElsewhere?: boolean;
+    /** The host screen as a phone shows it. */
+    isPhone?: boolean;
   }
 > = {
   host: { screen: "host", view: { ...party, ...host } },
@@ -114,6 +121,11 @@ export const FIXTURES: Record<
       guests: 0,
       guestList: [],
     },
+  },
+  "host-remote": {
+    screen: "host",
+    view: { ...party, ...host, isPlayer: false, onScreen: true, volume: 60 },
+    isPhone: true,
   },
   join: { screen: "join", view: { ...party, you: null } },
   guest: { screen: "guest", view: party },

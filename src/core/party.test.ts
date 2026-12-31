@@ -307,3 +307,78 @@ it("calls a party unused until someone joins, adds a song or starts it", () => {
   expect(isUnused(run(fresh, ["h", add("x")]))).toBe(false);
   expect(isUnused(run(fresh, ["h", { type: "start" }]))).toBe(false);
 });
+
+describe("a linked screen", () => {
+  const started = () =>
+    run(party(), ["a", add("x")], ["a", add("y")], ["h", { type: "start" }]);
+  const toScreen = (id: string | null): PartyCommand => ({
+    type: "move-player",
+    screenId: id,
+  });
+
+  it("is where the music plays once the host links it, and only the host can", () => {
+    const p = started();
+    expect(p.screen).toBeUndefined();
+    expect(viewFor(p, 0, "h")).toMatchObject({
+      isPlayer: true,
+      onScreen: false,
+    });
+    expect(() => run(p, ["a", toScreen("tv")])).toThrow(/Only the host/);
+    const linked = run(p, ["h", toScreen("tv")]);
+    expect(linked.screen).toEqual({ id: "tv" });
+    expect(viewFor(linked, 0, "h")).toMatchObject({
+      isHost: true,
+      isPlayer: false,
+      onScreen: true,
+    });
+    expect(viewFor(linked, 0, null, "tv")).toMatchObject({
+      isHost: false,
+      isPlayer: true,
+      you: null,
+      guestList: null,
+    });
+    expect(viewFor(linked, 0, "a", "old-tv").isPlayer).toBe(false);
+    // Linking the same screen again changes nothing.
+    expect(run(linked, ["h", toScreen("tv")])).toBe(linked);
+  });
+
+  it("reports ends and pauses, but cannot do what members do", () => {
+    const linked = run(started(), ["h", toScreen("tv")]);
+    const paused = run(linked, ["tv", { type: "pause", paused: true }]);
+    expect(paused.paused).toBe(true);
+    const next = run(paused, ["tv", advance("x")]);
+    expect(next.current?.id).toBe("y");
+    expect(() => run(linked, ["tv", add("z")])).toThrow(/Join the party/);
+    expect(() => run(linked, ["tv", vote("y", 1)])).toThrow(/Join the party/);
+    expect(() => run(linked, ["tv", { type: "start" }])).toThrow(
+      /Join the party/,
+    );
+    expect(() => run(linked, ["tv", toScreen(null)])).toThrow(/Join the party/);
+    expect(() => run(linked, ["a", advance("x")])).toThrow(/Only the host/);
+  });
+
+  it("loses the music when the host moves it back or to another screen", () => {
+    const linked = run(started(), ["h", toScreen("tv")]);
+    const moved = run(linked, ["h", toScreen("tv2")]);
+    expect(() => run(moved, ["tv", advance("x")])).toThrow(/Join the party/);
+    expect(viewFor(moved, 0, null, "tv").isPlayer).toBe(false);
+    const back = run(moved, ["h", toScreen(null)]);
+    expect(back.screen).toBeNull();
+    expect(viewFor(back, 0, "h").isPlayer).toBe(true);
+    expect(viewFor(back, 0, null, "tv2").isPlayer).toBe(false);
+  });
+
+  it("keeps the volume between 0 and 100, for the host only", () => {
+    const p = started();
+    expect(viewFor(p, 0, "a").volume).toBe(100);
+    const volume = (level: number): PartyCommand => ({
+      type: "volume",
+      level,
+    });
+    expect(run(p, ["h", volume(40)]).volume).toBe(40);
+    expect(run(p, ["h", volume(-5)]).volume).toBe(0);
+    expect(run(p, ["h", volume(250)])).toBe(p);
+    expect(run(p, ["h", volume(33.4)]).volume).toBe(33);
+    expect(() => run(p, ["a", volume(10)])).toThrow(/Only the host/);
+  });
+});

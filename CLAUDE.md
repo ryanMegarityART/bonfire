@@ -8,6 +8,8 @@
 - `src/core` stays free of React and Next: bmXr will reuse it. A new music service is a `MusicProvider`
   registered in `src/server/runtime.ts`, plus a `Player` for the host page.
 - Moving on is idempotent: `advance` names the song it is about, so two tabs or a retry never skip two.
-- Not now: Spotify, Apple Music, a separate TV page, accounts.
+- `/tv` is plain HTML and a script compiled for old TV browsers (`src/tv`, docs/tv.md), not React: keep it so,
+  and run `npm run build:tv` after changing what it imports. A TV holds a player-only seat, never the host's.
+- Not now: Spotify, Apple Music, accounts.
 
 @AGENTS.md

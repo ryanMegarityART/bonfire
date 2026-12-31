@@ -25,6 +25,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Built by scripts/tv-script.mjs.
+    "src/tv/script.generated.ts",
   ]),
 ]);
 

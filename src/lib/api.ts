@@ -1,5 +1,5 @@
 import type { Track } from "@/core";
-import type { ClientCommand, RoomView } from "@/server/service";
+import type { ClientCommand, PlayerCommand, RoomView } from "@/server/service";
 
 /** An error the server explained; `message` is written for the person using the page. */
 export class RoomApiError extends Error {
@@ -73,4 +73,30 @@ export const roomApi = {
   /** Null when the command ended the party. */
   command: (code: string, command: ClientCommand) =>
     post(`/api/rooms/${code}/command`, command) as Promise<RoomView | null>,
+  /** Moves party `code`'s music to the TV showing `screenCode` (host only). */
+  link: (code: string, screenCode: string) =>
+    post(`/api/rooms/${code}/screen`, { code: screenCode }),
+  /** What this browser's player did, when it is the one that plays. */
+  player: (code: string, command: PlayerCommand) =>
+    call(`/api/rooms/${code}/player`, {
+      method: "POST",
+      body: JSON.stringify(command),
+    }).then(() => undefined),
 };
+
+/**
+ * Pauses party `code` as the page goes out of sight: sent with `keepalive`, so it still goes when the
+ * browser is about to freeze the page.
+ */
+export function pauseAsThePageHides(code: string): void {
+  try {
+    void fetch(`/api/rooms/${code}/command`, {
+      method: "POST",
+      body: JSON.stringify({ type: "pause", paused: true }),
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Nothing to do: the guests see the song as playing until the page is back.
+  }
+}

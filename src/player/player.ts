@@ -6,6 +6,8 @@ export interface Player {
   pause(): void;
   /** Stops, because there is nothing to play. */
   stop(): void;
+  /** Sets the volume, 0 to 100. Some devices (iPhones) ignore it and use their own buttons. */
+  setVolume(level: number): void;
   /** Where playback is; null when unknown. */
   position(): { seconds: number; duration: number } | null;
   destroy(): void;

@@ -7,12 +7,14 @@ import {
   inArray,
   lt,
   notExists,
+  isNull,
+  gt,
   sql,
 } from "drizzle-orm";
 import type { Party } from "@/core";
 import type { Database } from "./db/client";
-import { rooms, seats } from "./db/schema";
-import type { PartyStore, StoredParty } from "./store";
+import { pairings, rooms, seats } from "./db/schema";
+import type { Pairing, PartyStore, PlayPosition, StoredParty } from "./store";
 
 /** Postgres-backed PartyStore (tables bonfire.rooms and bonfire.seats). */
 export class DrizzleStore implements PartyStore {
@@ -24,6 +26,7 @@ export class DrizzleStore implements PartyStore {
         party: rooms.data,
         version: rooms.version,
         updatedAt: rooms.updatedAt,
+        position: rooms.position,
       })
       .from(rooms)
       .where(eq(rooms.code, code));
@@ -131,5 +134,65 @@ export class DrizzleStore implements PartyStore {
       .from(seats)
       .where(eq(seats.code, code));
     return new Map(rows.map((row) => [row.memberId, row.seenAt]));
+  }
+
+  async savePosition(code: string, position: PlayPosition): Promise<void> {
+    // No new version and no new updated_at: a playing song is no change to the party.
+    await this.db.update(rooms).set({ position }).where(eq(rooms.code, code));
+  }
+
+  async createPairing(pairing: Pairing): Promise<boolean> {
+    // A code still in use is refused; an expired one is taken over.
+    const rows = await this.db
+      .insert(pairings)
+      .values(pairing)
+      .onConflictDoUpdate({
+        target: pairings.code,
+        set: {
+          screenId: pairing.screenId,
+          room: pairing.room,
+          expiresAt: pairing.expiresAt,
+        },
+        setWhere: lt(pairings.expiresAt, new Date()),
+      })
+      .returning({ code: pairings.code });
+    return rows.length > 0;
+  }
+
+  async pairingFor(screenId: string): Promise<Pairing | null> {
+    const [row] = await this.db
+      .select()
+      .from(pairings)
+      .where(eq(pairings.screenId, screenId));
+    return row ?? null;
+  }
+
+  async linkPairing(
+    code: string,
+    room: string,
+    now: Date,
+    expiresAt: Date,
+  ): Promise<string | null> {
+    // One statement, so two phones typing the same code cannot both link it.
+    const [row] = await this.db
+      .update(pairings)
+      .set({ room, expiresAt })
+      .where(
+        and(
+          eq(pairings.code, code),
+          isNull(pairings.room),
+          gt(pairings.expiresAt, now),
+        ),
+      )
+      .returning({ screenId: pairings.screenId });
+    return row?.screenId ?? null;
+  }
+
+  async deleteExpiredPairings(before: Date): Promise<number> {
+    const deleted = await this.db
+      .delete(pairings)
+      .where(lt(pairings.expiresAt, before))
+      .returning({ code: pairings.code });
+    return deleted.length;
   }
 }

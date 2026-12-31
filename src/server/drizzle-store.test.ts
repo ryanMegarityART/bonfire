@@ -108,4 +108,73 @@ describeWithPostgres("DrizzleStore", (database) => {
     expect(await store.lastSeen("HJKMNP")).toEqual(new Map());
     expect(await store.version("BCDFGH", new Date(0))).toBe(0);
   });
+
+  it("keeps the player's position without a new version", async () => {
+    await store.create(party);
+    const updatedAt = (await store.get("BCDFGH"))!.updatedAt;
+    expect((await store.get("BCDFGH"))!.position).toBeNull();
+    const position = { itemId: "i1", seconds: 61.5, at: 1_000 };
+    await store.savePosition("BCDFGH", position);
+    await store.savePosition("HJKMNP", position);
+    expect(await store.get("BCDFGH")).toMatchObject({
+      position,
+      version: 0,
+      updatedAt,
+    });
+    expect(await store.get("HJKMNP")).toBeNull();
+  });
+
+  it("links a waiting screen code once, only while it is fresh", async () => {
+    const now = new Date();
+    const later = new Date(now.getTime() + 600_000);
+    const pairing = {
+      code: "123456",
+      screenId: "tv-1",
+      expiresAt: later,
+      room: null,
+    };
+    expect(await store.createPairing(pairing)).toBe(true);
+    expect(await store.createPairing({ ...pairing, screenId: "tv-2" })).toBe(
+      false,
+    );
+    expect(await store.pairingFor("tv-1")).toEqual(pairing);
+    expect(await store.linkPairing("654321", "BCDFGH", now, later)).toBeNull();
+    const longer = new Date(later.getTime() + 1_000);
+    expect(await store.linkPairing("123456", "BCDFGH", now, longer)).toBe(
+      "tv-1",
+    );
+    expect(await store.linkPairing("123456", "HJKMNP", now, longer)).toBeNull();
+    expect(await store.pairingFor("tv-1")).toEqual({
+      ...pairing,
+      room: "BCDFGH",
+      expiresAt: longer,
+    });
+
+    // An expired code cannot be linked, is taken over by a new screen, and is cleaned up.
+    const past = new Date(now.getTime() - 1_000);
+    await store.createPairing({
+      code: "222222",
+      screenId: "tv-3",
+      expiresAt: past,
+      room: null,
+    });
+    expect(await store.linkPairing("222222", "BCDFGH", now, later)).toBeNull();
+    expect(
+      await store.createPairing({
+        code: "222222",
+        screenId: "tv-4",
+        expiresAt: later,
+        room: null,
+      }),
+    ).toBe(true);
+    expect(await store.pairingFor("tv-3")).toBeNull();
+    await store.createPairing({
+      code: "333333",
+      screenId: "tv-5",
+      expiresAt: past,
+      room: null,
+    });
+    expect(await store.deleteExpiredPairings(now)).toBe(1);
+    expect(await store.pairingFor("tv-4")).not.toBeNull();
+  });
 });

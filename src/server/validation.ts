@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "./errors";
-import type { ClientCommand } from "./service";
+import type { ClientCommand, PlayerCommand } from "./service";
 
 const itemId = z.string().min(1).max(64);
 
@@ -23,6 +23,27 @@ const commandSchema = z.discriminatedUnion("type", [
     memberId: z.string().min(1).max(64),
   }),
   z.object({ type: z.literal("end") }),
+  z.object({ type: z.literal("play-here") }),
+  z.object({
+    type: z.literal("volume"),
+    level: z.number().int().min(0).max(100),
+  }),
+]);
+
+const playerSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("pause"), paused: z.boolean() }),
+  z.object({
+    type: z.literal("advance"),
+    itemId,
+    reason: z.enum(["ended", "skipped", "unplayable"]),
+  }),
+  z.object({
+    type: z.literal("position"),
+    itemId,
+    // Songs are rarely longer than a day; anything more is not a real position.
+    seconds: z.number().min(0).max(86_400),
+    duration: z.number().min(0).max(86_400).optional(),
+  }),
 ]);
 
 /** Checks untrusted JSON against `schema`; throws a 400 ApiError naming the problem. */
@@ -50,3 +71,20 @@ export const parseAdd = (body: unknown): string =>
 /** The optional display name of a join request; "" when none was given. */
 export const parseJoin = (body: unknown): string =>
   parse(z.object({ name: z.string().max(200).default("") }), body).name;
+
+/** What a player reports, from untrusted JSON. */
+export const parsePlayer = (body: unknown): PlayerCommand =>
+  parse(playerSchema, body);
+
+/** The code a screen shows, as typed on the host's phone: six digits, spaces and dashes allowed. */
+export const parseScreenCode = (body: unknown): string => {
+  const raw = parse(z.object({ code: z.string().max(20) }), body).code;
+  const code = raw.replace(/[\s-]/g, "");
+  if (!/^\d{6}$/.test(code))
+    throw new ApiError(
+      400,
+      "bad-screen-code",
+      "TV codes are 6 digits, shown on the TV.",
+    );
+  return code;
+};

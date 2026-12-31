@@ -106,7 +106,7 @@ export function describeWithPostgres(
 
       beforeEach(async () => {
         await db.execute(
-          sql`truncate bonfire.rooms, bonfire.seats, bonfire.counters, bonfire.searches`,
+          sql`truncate bonfire.rooms, bonfire.seats, bonfire.counters, bonfire.searches, bonfire.pairings`,
         );
       });
 

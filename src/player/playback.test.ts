@@ -22,6 +22,7 @@ function setup(resumeAt = 0) {
     play: vi.fn(),
     pause: vi.fn(),
     stop: vi.fn(),
+    setVolume: vi.fn(),
     destroy: vi.fn(),
     position: () => ({ seconds: 60, duration: 200 }),
   };
@@ -189,6 +190,30 @@ describe("PlaybackController", () => {
     expect(player.destroy).toHaveBeenCalledOnce();
     expect(deps.advance).not.toHaveBeenCalled();
     expect(deps.positions.write).toHaveBeenCalledWith("a", {
+      seconds: 60,
+      duration: 200,
+    });
+  });
+
+  it("follows the party's volume, and leaves the player's own when there is none", () => {
+    const { controller, player } = setup();
+    controller.sync(song("a"));
+    expect(player.setVolume).not.toHaveBeenCalled();
+    controller.sync({ ...song("a"), volume: 40 });
+    controller.sync({ ...song("a"), volume: 40 });
+    expect(player.setVolume).toHaveBeenCalledExactlyOnceWith(40);
+    controller.sync({ ...song("b"), volume: 70 });
+    expect(player.setVolume).toHaveBeenLastCalledWith(70);
+  });
+
+  it("knows where the song is only once it has been heard", () => {
+    const { controller, events } = setup();
+    expect(controller.position()).toBeNull();
+    controller.sync(song("a"));
+    expect(controller.position()).toBeNull();
+    events.playing();
+    expect(controller.position()).toEqual({
+      itemId: "a",
       seconds: 60,
       duration: 200,
     });

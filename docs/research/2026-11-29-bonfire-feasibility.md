@@ -13,12 +13,15 @@ not legal advice.
 - **YouTube Music has no official API.** The only ToS-clean playback route is the
   YouTube IFrame Player on the host's device, but it must stay visible/foreground and
   plays the *YouTube* catalogue (videos, including official audio/"topic" tracks), not
-  the YT Music app. Premium status does not remove embedded-player ads.
+  the YT Music app. Embedded-player ads come from being signed out or from blocked
+  YouTube cookies ([YouTube Help](https://support.google.com/youtube/answer/7437519)), so a host signed in to Premium in the
+  same browser, with cookies allowed, may get none (the owner is testing this).
 - **Recommended MVP:** a *host player page* (browser tab or TV) that embeds the YouTube
   IFrame Player and is driven by our queue. Search via a thin `SearchProvider`. This
   avoids storing any YouTube credential for playback and avoids unofficial APIs.
-- **Biggest risks:** (1) embedded playback does not use the host's Premium (ads, no
-  background play), which undercuts the "only the host needs premium" pitch for
+- **Biggest risks:** (1) embedded playback never plays in the background, and the
+  host's Premium may only remove ads when they are signed in to YouTube in that browser
+  (being tested), which undercuts the "only the host needs premium" pitch for
   YouTube; (2) the YouTube Data API search quota is tiny by default; (3) Spotify's
   2026 developer-mode limits make Spotify hard for a hobby project.
 - **Owner decisions needed** are listed in [section 7](#7-owner-decisions).
@@ -41,7 +44,7 @@ and a ToS-clean YouTube path matter more than features.
 
 | Option | Search / queue / control | ToS risk | Reliability | Ads / Premium | Host device |
 | --- | --- | --- | --- | --- | --- |
-| **A. IFrame Player API on host page** ([policies](https://developers.google.com/youtube/terms/required-minimum-functionality)) | Play any video id we choose, queue is ours. | Low if compliant: must show the player, no background play (e.g. minimized window), do not block/replace ads, 200x200 minimum viewport, autoplay rules, Referer identification. | Good; official and stable. Mobile browsers pause in background, so a laptop/TV browser is better. | Ads play through the embed; the host's Premium does **not** apply in the embedded player **(verify)**. | Any device with a browser kept in the foreground; TV-browser/Chromecast-with-browser ideal. |
+| **A. IFrame Player API on host page** ([policies](https://developers.google.com/youtube/terms/required-minimum-functionality)) | Play any video id we choose, queue is ours. | Low if compliant: must show the player, no background play (e.g. minimized window), do not block/replace ads, 200x200 minimum viewport, autoplay rules, Referer identification. | Good; official and stable. Mobile browsers pause in background, so a laptop/TV browser is better. | Ads play through the embed for signed-out viewers; a host signed in to Premium in the same browser, with YouTube cookies allowed, may get none ([YouTube Help](https://support.google.com/youtube/answer/7437519); being tested). | Any device with a browser kept in the foreground; TV-browser/Chromecast-with-browser ideal. |
 | **B. YouTube Data API v3 for search** ([quota](https://developers.google.com/youtube/v3/determine_quota_cost)) | `search.list` costs 100 units; default 10,000 units/day for the project, so roughly 100 searches/day. More quota needs a compliance audit ([audits](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits)). | Low. | Official, but quota is the bottleneck. Can filter to the Music category (`videoCategoryId=10`) but results are videos, not an album/track catalogue. | n/a | Server-side only. |
 | **C. Unofficial client ([ytmusicapi](https://ytmusicapi.readthedocs.io/))** | Rich music-aware search, library, playlists, queue-like control via host cookies. | **High.** Emulates the web client with the user's cookies; not covered by the API terms; can breach YouTube ToS. YouTube has acted against wrappers ([Musi](https://www.digitalmusicnews.com/2024/08/11/is-youtube-cracking-down-on-api-wrapper-apps-like-musi/)). | Fragile: breaks when YouTube changes internals; cookie auth can expire. Storing a host's Google cookies is also a security liability. | Does not itself play audio; playback still needs a player. | Server, plus host cookies. |
 | **D. Host browser extension / companion driving music.youtube.com** | Real YT Music playback with the host's Premium (no ads, background ok). | Medium-high: automating the site's UI is outside the intended use; extension store review risk. | Fragile (DOM changes), desktop only. | Premium applies. | Desktop Chrome/Firefox with the extension. Existing example: [YTM Jam](https://chromewebstore.google.com/detail/ytm-jam/phaoddofgopdggbfjhoaogagjpjbckfm). |
@@ -59,8 +62,9 @@ and a ToS-clean YouTube path matter more than features.
 3. **Optional later, opt-in, clearly labelled experimental:** option D as a "Premium
    mode" for hosts who accept the risk. Never default to C or D.
 4. **State plainly:** with the embed, "only the host needs Premium" is only
-   half true for YouTube: guests need nothing, but the host's Premium will not remove
-   ads or enable background play. This is the main product trade-off of staying within
+   half true for YouTube: guests need nothing, but the host's Premium never enables
+   background play, and may remove ads only when they are signed in to YouTube in the
+   playing browser (being tested). This is the main product trade-off of staying within
    ToS. Spotify and Apple Music (below) deliver the pitch properly because their
    official SDKs play under the host's subscription.
 
@@ -200,8 +204,9 @@ Next.js, so the Angular code will not run as-is.
 
 ## 7. Owner decisions
 
-1. **Accept the YouTube embed trade-off?** Host Premium will not remove ads or allow
-   background play in the ToS-clean path. Alternative: opt-in extension (D), which
+1. **Accept the YouTube embed trade-off?** Host Premium never allows background play in
+   the ToS-clean path, and may remove ads only when the host is signed in to YouTube in
+   that browser (being tested). Alternative: opt-in extension (D), which
    carries ToS risk. *My recommendation: ship A, label D experimental, never C.*
 2. **Port the Angular frontend to Next.js, or keep it?** (Recommend port.)
 3. **Google Cloud project + YouTube Data API key** (free; needs the owner's Google

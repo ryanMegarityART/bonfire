@@ -22,6 +22,8 @@ export const MAX_QUEUE = 100;
 export const MAX_MEMBERS = 100;
 /** Longest display name. */
 export const MAX_NAME_LENGTH = 20;
+/** The player's loudest volume, and its default. */
+export const MAX_VOLUME = 100;
 
 /** Someone in the party: a random id and a display name, no account. */
 export interface Member {
@@ -56,6 +58,19 @@ export interface Party {
   /** Waiting songs in the order they were added; play order comes from `inPlayOrder`. */
   queue: QueueItem[];
   notice: Notice | null;
+  /**
+   * The screen the host linked (a TV, say) that plays the music in place of the host's own browser. Absent
+   * or null: the host's browser plays it, as in parties saved before screens existed.
+   */
+  screen?: LinkedScreen | null;
+  /** The player's volume, 0 to MAX_VOLUME; absent means MAX_VOLUME. */
+  volume?: number;
+}
+
+/** A screen that plays a party's music. It has its own seat: it can play, but it is no member and no host. */
+export interface LinkedScreen {
+  /** Its seat id, as unguessable as a member id. */
+  id: string;
 }
 
 export type PartyErrorCode =
@@ -89,7 +104,11 @@ export type PartyCommand =
   | { type: "advance"; itemId: string; reason: AdvanceReason }
   | { type: "remove"; itemId: string }
   /** Takes a guest out of the party, with their waiting songs and votes. */
-  | { type: "remove-guest"; memberId: string };
+  | { type: "remove-guest"; memberId: string }
+  /** Moves the music to a linked screen, or with null back to the host's own browser. */
+  | { type: "move-player"; screenId: string | null }
+  /** Sets the player's volume, 0 to MAX_VOLUME. */
+  | { type: "volume"; level: number };
 
 /** A new party with its host as the only member. */
 export function newParty(code: string, hostId: string): Party {
@@ -195,6 +214,20 @@ export function requireHost(party: Party, memberId: string | null): void {
     throw new PartyError("not-host", "Only the host can do that.");
 }
 
+/** The seat that plays the music: the linked screen's, or else the host's. */
+export function playerSeat(party: Party): string {
+  return party.screen?.id ?? party.hostId;
+}
+
+/**
+ * Throws unless `seatId` may say what the player did (a song ended, the player was paused): the host,
+ * from any of their tabs, or the screen that plays the music. A screen the music has left may not.
+ */
+export function requireHostOrPlayer(party: Party, seatId: string | null): void {
+  if (seatId !== null && seatId === party.screen?.id) return;
+  requireHost(party, seatId);
+}
+
 /** Throws when `memberId` may not add `track` right now; checked before the lookup and again on saving. */
 export function checkCanAdd(
   party: Party,
@@ -222,6 +255,11 @@ export function checkCanAdd(
       "too-many-songs",
       `You have ${MAX_WAITING_PER_GUEST} songs waiting. Add another once one has played.`,
     );
+}
+
+/** The player's volume. */
+export function volumeOf(party: Party): number {
+  return party.volume ?? MAX_VOLUME;
 }
 
 /** Once the music has started, the top song plays whenever nothing else does. */
@@ -270,11 +308,11 @@ function apply(
       requireHost(party, memberId);
       return party.started ? party : { ...party, started: true };
     case "pause":
-      requireHost(party, memberId);
+      requireHostOrPlayer(party, memberId);
       if (!party.current || party.paused === command.paused) return party;
       return { ...party, paused: command.paused };
     case "advance": {
-      requireHost(party, memberId);
+      requireHostOrPlayer(party, memberId);
       const { current } = party;
       // Two host tabs, a double tap or a retry all name the same song: only the first moves on.
       if (!current || current.id !== command.itemId) return party;
@@ -301,6 +339,20 @@ function apply(
     case "remove-guest":
       requireHost(party, memberId);
       return withoutGuest(party, command.memberId);
+    case "move-player": {
+      requireHost(party, memberId);
+      const { screenId } = command;
+      if ((party.screen?.id ?? null) === screenId) return party;
+      return { ...party, screen: screenId === null ? null : { id: screenId } };
+    }
+    case "volume": {
+      requireHost(party, memberId);
+      const level = Math.round(
+        Math.min(MAX_VOLUME, Math.max(0, command.level)),
+      );
+      if (!Number.isFinite(level) || level === volumeOf(party)) return party;
+      return { ...party, volume: level };
+    }
   }
 }
 
@@ -342,6 +394,12 @@ export interface PartyView {
   version: number;
   /** Whether this browser holds the host's cookie. */
   isHost: boolean;
+  /** Whether this browser plays the music: the linked screen's, or else the host's. */
+  isPlayer: boolean;
+  /** Whether a linked screen plays the music, so the host's browser is only the remote. */
+  onScreen: boolean;
+  /** The player's volume, 0 to MAX_VOLUME. */
+  volume: number;
   /** This browser's member, or null when it has not joined. */
   you: { name: string; waiting: number } | null;
   /** How many people have joined, not counting the host. */
@@ -356,11 +414,15 @@ export interface PartyView {
   notice: Notice | null;
 }
 
-/** The party as `memberId` (null for someone who has not joined) may see it. */
+/**
+ * The party as `memberId` (null for someone who has not joined) may see it. `screenId` is the screen seat
+ * this browser holds, if any: a linked screen sees what a newcomer sees, and that it is the player.
+ */
 export function viewFor(
   party: Party,
   version: number,
   memberId: string | null,
+  screenId: string | null = null,
 ): PartyView {
   const you = party.members.find((m) => m.id === memberId);
   const names = new Map(party.members.map((m) => [m.id, m.name]));
@@ -377,6 +439,11 @@ export function viewFor(
     code: party.code,
     version,
     isHost: you?.id === party.hostId,
+    isPlayer: party.screen
+      ? screenId === party.screen.id
+      : you?.id === party.hostId,
+    onScreen: Boolean(party.screen),
+    volume: volumeOf(party),
     you: you
       ? { name: you.name, waiting: waitingCount(party.queue, you.id) }
       : null,

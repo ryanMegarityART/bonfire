@@ -9,8 +9,16 @@ accounts and no app.
 2. Guests scan the QR code (or type the 6-letter code) and paste YouTube links.
 3. Press **Start the music**. Votes decide what plays next: highest score first, then oldest.
 
+Started on a phone? Play it on a TV: open `/tv` on the TV (or **On a TV? Open the TV screen** on the home
+page), then scan its code with the host's phone, or type it under **Play on a TV or laptop**. The TV plays
+from where the phone was, shows the code for guests, and the phone becomes the remote (pause, skip, volume,
+end, and **Play on this phone instead**). On a phone, the music plays only while its page is open: leaving
+pauses the party, and coming back carries on.
+
 Good to know for the host: keep the party page open and in front. Songs play in YouTube's own visible
-player, adverts included; YouTube Premium does not remove them from embedded players. After a reload the
+player, adverts as YouTube shows them. YouTube says adverts in embedded videos come from being signed out or
+from blocked YouTube cookies ([YouTube Help](https://support.google.com/youtube/answer/7437519)), so a host
+signed in to YouTube Premium in the same browser, with cookies allowed, may get none (being tested). After a reload the
 song carries on where it was, though some browsers want one tap on **Turn the sound on**. Only the browser
 that started the party can control it, so do not clear its cookies. If it has the party open in two tabs, one
 plays the music and the other offers **Play it here**. Below the player, the host can remove a guest and end
@@ -25,6 +33,9 @@ the party.
   browsers poll every 2.5 seconds and get an empty 204 when nothing is new
 - `src/components`: the host screen, the guest's phone and the home page; `/qa/<screen>` shows them with
   made-up parties (not served in production)
+- [`src/tv`](docs/tv.md): `/tv`, the TV page: plain HTML and a script compiled for old TV browsers, not
+  React. One player at a time: the host links a TV with its 6-digit code (10 minutes, once only, host's
+  seat needed); the TV gets a player-only seat in its own cookie, never the host's
 
 Limits: 5 waiting songs per guest (none for the host), 100 songs and 100 people per party, 200 parties at
 once. A party untouched for 48 hours has expired; when all 200 places are taken, parties that were never used
@@ -42,7 +53,8 @@ npm ci
 npm run dev           # parties in memory when DATABASE_URL is not set
 factory preview up    # on this worktree's branch database
 npm run check         # lint, format, types, unit tests
-npm run test:e2e      # a host and two guests in a real browser, with YouTube faked
+npm run test:e2e      # a host, two guests and a TV in real browsers, with YouTube faked
+npm run build:tv      # after changing anything the TV page's script imports (a test checks it)
 ```
 
 ## Environment

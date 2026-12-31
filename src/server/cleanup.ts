@@ -55,6 +55,7 @@ export function createCleanupHandler(options: {
       .store()
       .deleteIdle(new Date(now - ROOM_IDLE_LIMIT_MS));
     await options.usage().deleteExpired(new Date(now));
+    await options.store().deleteExpiredPairings(new Date(now));
     return Response.json({ deleted });
   };
 }

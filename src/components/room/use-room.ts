@@ -18,6 +18,8 @@ export interface RoomState {
   send(command: ClientCommand): Promise<string | null>;
   join(name: string): Promise<string | null>;
   add(link: string): Promise<string | null>;
+  /** Host only: moves the music to the TV showing `screenCode`. */
+  link(screenCode: string): Promise<string | null>;
 }
 
 /**
@@ -111,5 +113,9 @@ export function useRoom(
       [run, code],
     ),
     add: useCallback((link) => run(() => roomApi.add(code, link)), [run, code]),
+    link: useCallback(
+      (screenCode) => run(() => roomApi.link(code, screenCode)),
+      [run, code],
+    ),
   };
 }
