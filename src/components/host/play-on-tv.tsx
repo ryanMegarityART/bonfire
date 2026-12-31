@@ -55,15 +55,15 @@ export function PlayOnTv({
       <div className="grid max-w-xl gap-3 lg:gap-4">
         <ol className="grid list-decimal gap-1 pl-6 text-muted-foreground marker:font-bold marker:text-foreground lg:text-lg">
           <li>
-            On the TV, open{" "}
+            <span className="flex flex-wrap items-center justify-between gap-x-3">
+              On the TV, open
+              {site ? (
+                <CopyButton text={`${site.origin}/tv`} label="Copy TV link" />
+              ) : null}
+            </span>
             <span className="font-bold break-all text-foreground select-text">
               {site ? `${site.host}/tv` : "Bonfire’s TV page"}
             </span>
-            {site ? (
-              <div className="my-2 grid justify-items-start gap-1 text-base">
-                <CopyButton text={`${site.origin}/tv`} label="Copy TV link" />
-              </div>
-            ) : null}
           </li>
           <li>
             {canScan

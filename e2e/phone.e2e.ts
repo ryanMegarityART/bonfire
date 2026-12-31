@@ -198,6 +198,23 @@ for (const [name, viewport] of [
     expect(await playing(host)).toMatchObject({ id: ONE, state: 1 });
   });
 
+test("the TV sheet copies the TV page's whole address, to paste into a TV", async ({
+  browser,
+}) => {
+  const { host } = await playingParty(browser);
+  await host.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await host.getByRole("button", { name: "TV", exact: true }).click();
+  const copy = host.getByRole("button", { name: "Copy TV link" });
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await copy.click();
+  await expect(host.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await host.evaluate(() => navigator.clipboard.readText())).toBe(
+    `${new URL(host.url()).origin}/tv`,
+  );
+  await expect(host.getByLabel("Code on the TV")).toBeInViewport({ ratio: 1 });
+  await expectFits(host, "the TV sheet");
+});
+
 test("a host runs a whole party from the phone's bottom bar", async ({
   browser,
 }) => {
