@@ -215,6 +215,42 @@ test("the TV sheet copies the TV page's whole address, to paste into a TV", asyn
   await expectFits(host, "the TV sheet");
 });
 
+test("the camera view for a TV's code stays off the player and closes on Esc", async ({
+  browser,
+}) => {
+  const { host } = await playingParty(browser);
+  // A browser that can read QR codes, looking at nothing.
+  await host.evaluate(() => {
+    Object.assign(window, {
+      BarcodeDetector: class {
+        static async getSupportedFormats(): Promise<string[]> {
+          return ["qr_code"];
+        }
+        async detect(): Promise<object[]> {
+          return [];
+        }
+      },
+    });
+    navigator.mediaDevices.getUserMedia = async () =>
+      document.createElement("canvas").captureStream();
+  });
+  const box = (await host.getByTestId("player").boundingBox())!;
+  await host.getByRole("button", { name: "TV", exact: true }).click();
+  const scan = host.getByRole("button", { name: "Scan the TV’s code" });
+  await scan.click();
+  const camera = host.getByRole("dialog", { name: "Scan the TV's code" });
+  await expect(camera).toBeVisible();
+  await expectPlayerClear(host, box);
+  await expect(camera.getByRole("button", { name: "Cancel" })).toBeInViewport({
+    ratio: 1,
+  });
+  await host.keyboard.press("Escape");
+  await expect(camera).toHaveCount(0);
+  await expect(
+    host.getByRole("dialog", { name: "Play on a TV or laptop" }),
+  ).toBeVisible();
+});
+
 test("a host runs a whole party from the phone's bottom bar", async ({
   browser,
 }) => {

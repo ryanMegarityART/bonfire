@@ -1,26 +1,13 @@
 "use client";
 
 import { ScanLineIcon } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type FormEvent,
-} from "react";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
 import { FormError, TextField } from "@/components/ui/text-field";
 import { screenCodeIn, spacedScreenCode } from "@/lib/screen-code";
+import { Scanner, useCanScan } from "./tv-scanner";
 
 /**
  * Moving the music to a TV or laptop: the host opens /tv on the big screen and scans its code with this
@@ -115,81 +102,29 @@ export function PlayOnTv({
           }}
         />
       ) : null}
-      <ConfirmMove
-        code={code}
-        screenCode={asking}
+      <ConfirmDialog
+        open={asking !== null}
         onClose={() => setAsking(null)}
-        link={async (screenCode) => {
-          const problem = await link(screenCode);
+        title={`Play party ${code} on the TV?`}
+        description={
+          <>
+            The screen showing{" "}
+            <span className="font-bold whitespace-nowrap text-foreground">
+              {spacedScreenCode(asking ?? "")}
+            </span>{" "}
+            plays the music from where it is now. This phone stays the remote.
+          </>
+        }
+        confirmLabel="Play it there"
+        confirmVariant="primary"
+        onConfirm={async () => {
+          if (!asking) return null;
+          const problem = await link(asking);
           if (!problem) setTyped("");
           return problem;
         }}
       />
     </>
-  );
-}
-
-/** Asks before the music moves, naming the party and the screen's code. */
-export function ConfirmMove({
-  code,
-  screenCode,
-  onClose,
-  link,
-}: {
-  code: string;
-  /** The code to link; the dialog is open while it is set. */
-  screenCode: string | null;
-  onClose: () => void;
-  link: (screenCode: string) => Promise<string | null>;
-}) {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <AlertDialog
-      open={screenCode !== null}
-      onOpenChange={(open) => {
-        if (!open && !pending) {
-          setError(null);
-          onClose();
-        }
-      }}
-    >
-      <AlertDialogContent className="max-h-[calc(100%-var(--safe-bottom)-1rem)] overflow-y-auto border border-border p-5 ring-0">
-        <AlertDialogHeader>
-          <AlertDialogTitle className="text-2xl font-bold">
-            Play party {code} on the TV?
-          </AlertDialogTitle>
-          <AlertDialogDescription className="text-lg text-muted-foreground">
-            The screen showing{" "}
-            <span className="font-bold whitespace-nowrap text-foreground">
-              {spacedScreenCode(screenCode ?? "")}
-            </span>{" "}
-            plays the music from where it is now. This phone stays the remote.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <FormError message={error} />
-        <AlertDialogFooter className="-mx-5 -mb-5 flex-row justify-end border-border bg-surface px-5 py-3">
-          <AlertDialogCancel variant="outline" size="md" disabled={pending}>
-            Cancel
-          </AlertDialogCancel>
-          <Button
-            variant="primary"
-            pending={pending}
-            onClick={async () => {
-              if (!screenCode) return;
-              setPending(true);
-              setError(null);
-              const problem = await link(screenCode);
-              setPending(false);
-              if (problem) setError(problem);
-              else onClose();
-            }}
-          >
-            Play it there
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 
@@ -203,117 +138,3 @@ function useSite(): Location | null {
 }
 
 const noSubscription = () => () => {};
-
-interface Detector {
-  detect(source: HTMLVideoElement): Promise<{ rawValue: string }[]>;
-}
-type DetectorClass = {
-  new (options: { formats: string[] }): Detector;
-  getSupportedFormats?: () => Promise<string[]>;
-};
-
-const detectorClass = () =>
-  (window as unknown as { BarcodeDetector?: DetectorClass }).BarcodeDetector;
-
-/** Whether this browser can read QR codes itself (Chrome on Android can; Safari cannot). */
-function useCanScan(): boolean {
-  const [can, setCan] = useState(false);
-  useEffect(() => {
-    const Detector = detectorClass();
-    if (!Detector || !navigator.mediaDevices?.getUserMedia) return;
-    let stale = false;
-    (Detector.getSupportedFormats?.() ?? Promise.resolve(["qr_code"]))
-      .then((formats) => {
-        if (!stale) setCan(formats.includes("qr_code"));
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, []);
-  return can;
-}
-
-/** The back camera until it sees a TV's code, over the sheet it was opened in or else the whole page. */
-function Scanner({
-  onFound,
-  onClose,
-}: {
-  onFound: (screenCode: string) => void;
-  /** With a message when the camera could not be used. */
-  onClose: (problem: string | null) => void;
-}) {
-  const video = useRef<HTMLVideoElement>(null);
-  const done = useRef({ onFound, onClose });
-  useEffect(() => {
-    done.current = { onFound, onClose };
-  }, [onFound, onClose]);
-
-  useEffect(() => {
-    const Detector = detectorClass();
-    if (!Detector) return;
-    const detector = new Detector({ formats: ["qr_code"] });
-    let stream: MediaStream | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
-
-    const look = async () => {
-      if (stopped || !video.current) return;
-      try {
-        for (const { rawValue } of await detector.detect(video.current)) {
-          const found = screenCodeIn(rawValue);
-          if (found) return done.current.onFound(found);
-        }
-      } catch {
-        // A frame that could not be read; try the next.
-      }
-      timer = setTimeout(look, 250);
-    };
-
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: "environment" }, audio: false })
-      .then(async (s) => {
-        stream = s;
-        // Closed while the camera was starting: turn it straight off again.
-        if (stopped || !video.current)
-          return s.getTracks().forEach((track) => track.stop());
-        video.current.srcObject = s;
-        await video.current.play();
-        void look();
-      })
-      .catch(() =>
-        done.current.onClose(
-          "The camera isn't available. Type the code on the TV instead.",
-        ),
-      );
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      stream?.getTracks().forEach((track) => track.stop());
-    };
-  }, []);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Scan the TV's code"
-      className="safe-x safe-top safe-bottom fixed inset-0 z-50 grid grid-rows-[1fr_auto] gap-4 bg-background"
-    >
-      <video
-        ref={video}
-        muted
-        playsInline
-        className="size-full min-h-0 rounded-xl bg-black object-cover"
-      />
-      <div className="grid gap-3">
-        <p className="text-lg text-muted-foreground">
-          Point the camera at the code on the TV.
-        </p>
-        <Button size="lg" onClick={() => onClose(null)}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  );
-}

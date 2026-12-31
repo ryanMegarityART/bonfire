@@ -173,7 +173,7 @@ function Results({
         <Button
           variant="ghost"
           size="icon"
-          className="-mr-3"
+          className="-mr-3 landscape:mr-0"
           aria-label="Close results"
           onClick={onClose}
         >

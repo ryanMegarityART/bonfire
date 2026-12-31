@@ -46,7 +46,8 @@ function SheetContent({
               <Button
                 variant="ghost"
                 size="icon"
-                className="-mr-3"
+                // Its icon lines up with the edge, except on its side, where the notch may be there.
+                className="-mr-3 landscape:mr-0"
                 aria-label="Close"
               />
             }
