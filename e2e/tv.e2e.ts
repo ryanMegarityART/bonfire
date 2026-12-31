@@ -212,9 +212,16 @@ test("a phone with no party starts one by scanning a TV", async ({
   await expect(home.getByText("Waiting for the host’s phone…")).toBeVisible();
 });
 
-/** A host's phone with a party playing ONE, a guest, and songs waiting. */
+let households = 0;
+
+/**
+ * A host's phone with a party playing ONE, a guest, and songs waiting. Each from its own address, as at
+ * different homes: the server lets one address start 10 parties an hour, and the whole suite starts more.
+ */
 async function partyOnPhone(browser: Browser, songs = [ONE, TWO]) {
-  const phone = await newPage(browser);
+  const phone = await newPage(browser, {
+    extraHTTPHeaders: { "x-real-ip": `198.51.100.${++households}` },
+  });
   await phone.goto("/");
   await phone.getByRole("button", { name: "Start a party" }).click();
   await phone.waitForURL(/\/host\/[A-Z]{6}$/);
