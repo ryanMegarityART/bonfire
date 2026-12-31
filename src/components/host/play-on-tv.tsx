@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import { FormError, TextField } from "@/components/ui/text-field";
 import { screenCodeIn, spacedScreenCode } from "@/lib/screen-code";
 
@@ -40,7 +41,7 @@ export function PlayOnTv({
   const [asking, setAsking] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const canScan = useCanScan();
-  const host = useHost();
+  const site = useSite();
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -55,9 +56,14 @@ export function PlayOnTv({
         <ol className="grid list-decimal gap-1 pl-6 text-muted-foreground marker:font-bold marker:text-foreground lg:text-lg">
           <li>
             On the TV, open{" "}
-            <span className="font-bold break-all text-foreground">
-              {host ? `${host}/tv` : "Bonfire’s TV page"}
+            <span className="font-bold break-all text-foreground select-text">
+              {site ? `${site.host}/tv` : "Bonfire’s TV page"}
             </span>
+            {site ? (
+              <div className="my-2 grid justify-items-start gap-1 text-base">
+                <CopyButton text={`${site.origin}/tv`} label="Copy TV link" />
+              </div>
+            ) : null}
           </li>
           <li>
             {canScan
@@ -188,10 +194,10 @@ export function ConfirmMove({
 }
 
 /** This site's address, for "open bonfire.example/tv"; null until known in the browser. */
-function useHost(): string | null {
+function useSite(): Location | null {
   return useSyncExternalStore(
     noSubscription,
-    () => window.location.host,
+    () => window.location,
     () => null,
   );
 }
