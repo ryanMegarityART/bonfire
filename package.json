@@ -16,7 +16,8 @@
     "db:migrate": "drizzle-kit migrate",
     "vercel-build": "node scripts/migrate-if-production.mjs && next build",
     "test:e2e": "playwright test",
-    "build:tv": "node scripts/tv-script.mjs"
+    "build:tv": "node scripts/tv-script.mjs",
+    "video": "playwright test -c scripts/video/playwright.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
@@ -35,6 +36,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "^6.0.2",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "^4.3.3",
     "@testing-library/dom": "^10.4.2",

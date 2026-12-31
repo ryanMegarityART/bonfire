@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Brand } from "@/components/brand";
+import { HowItWorksOffer } from "@/components/how-it-works/how-it-works";
 import { AddSong } from "@/components/room/add-song";
 import { Notices } from "@/components/room/notices";
 import { SongRow } from "@/components/room/song-row";
@@ -95,6 +96,7 @@ export function HostView({
             {view.onScreen ? ", or play it on this phone instead." : "."}
           </p>
         ) : null}
+        <HowItWorksOffer />
         {view.onScreen ? (
           <OnTheTv
             started={view.started}
