@@ -7,3 +7,4 @@ drizzle/meta
 .next-e2e
 test-results
 docs/research
+src/tv/script.generated.ts

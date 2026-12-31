@@ -5,6 +5,7 @@ interface FakePlayer {
   videoId: string | null;
   start: number;
   state: number;
+  volume: number;
   /** YouTube's state 0: the song finished. */
   end(): void;
   /** One of YouTube's error codes, e.g. 150 for "not allowed in embeds". */
@@ -14,6 +15,8 @@ interface FakePlayer {
 declare global {
   interface Window {
     fakePlayer?: FakePlayer;
+    /** Set before the page loads to act like a browser that wants a press before it plays sound. */
+    fakeAutoplayBlocked?: boolean;
   }
 }
 
@@ -24,6 +27,7 @@ function installFakeApi() {
     videoId: string | null;
     start: number;
     state = -1;
+    volume = 100;
     private time = 0;
     constructor(
       element: HTMLElement,
@@ -39,7 +43,10 @@ function installFakeApi() {
       window.fakePlayer = this;
       setTimeout(() => {
         options.events.onReady({ data: 0 });
-        if (options.playerVars.autoplay) this.play(this.start);
+        if (!options.playerVars.autoplay) return;
+        if (window.fakeAutoplayBlocked)
+          options.events.onAutoplayBlocked({ data: 0 });
+        else this.play(this.start);
       }, 50);
     }
     private set(state: number) {
@@ -62,6 +69,8 @@ function installFakeApi() {
       this.set(5);
     }
     playVideo() {
+      window.fakeAutoplayBlocked = false;
+      if (this.time === 0) this.time = this.start + 42;
       this.set(1);
     }
     pauseVideo() {
@@ -70,6 +79,9 @@ function installFakeApi() {
     stopVideo() {
       this.videoId = null;
       this.set(-1);
+    }
+    setVolume(volume: number) {
+      this.volume = volume;
     }
     getCurrentTime() {
       return this.time;
@@ -109,6 +121,7 @@ export const playing = (page: Page) =>
     id: window.fakePlayer?.videoId ?? null,
     start: window.fakePlayer?.start ?? 0,
     state: window.fakePlayer?.state ?? -1,
+    volume: window.fakePlayer?.volume ?? 100,
   }));
 
 /** Finishes the current song. */

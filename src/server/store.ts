@@ -5,6 +5,29 @@ export interface StoredParty {
   party: Party;
   version: number;
   updatedAt: Date;
+  /** Where the player last said it was; kept apart from the party, so saving it changes no version. */
+  position?: PlayPosition | null;
+}
+
+/** How far into a song the player was, and when it said so. */
+export interface PlayPosition {
+  itemId: string;
+  seconds: number;
+  /** The song's length in seconds, when the player knew it. */
+  duration?: number;
+  /** Epoch ms, server clock. */
+  at: number;
+}
+
+/** A screen waiting to be linked to a party, known by the short code it shows. */
+export interface Pairing {
+  /** Six digits, typed on the host's phone or carried by the QR code. */
+  code: string;
+  /** The screen's seat id, which becomes its player seat in the party it is linked to. */
+  screenId: string;
+  expiresAt: Date;
+  /** The party it was linked to; null while it waits. */
+  room: string | null;
 }
 
 /** Where parties live: Postgres in production (DrizzleStore), memory in tests and database-less dev. */
@@ -34,18 +57,41 @@ export interface PartyStore {
   markSeen(code: string, memberIds: string[], at: Date): Promise<void>;
   /** When each member was last seen, by member id; members never marked are missing. */
   lastSeen(code: string): Promise<Map<string, Date>>;
+  /** Remembers where the player is in the current song. Nothing happens when the party is gone. */
+  savePosition(code: string, position: PlayPosition): Promise<void>;
+  /** Stores a new pairing; false when an unexpired one already has its code. */
+  createPairing(pairing: Pairing): Promise<boolean>;
+  /** The pairing of this screen, expired or not; null when there is none. */
+  pairingFor(screenId: string): Promise<Pairing | null>;
+  /**
+   * Links the waiting, unexpired pairing with this code to party `room`, once only, and keeps it until
+   * `expiresAt` so the screen can collect its seat. Returns its screen id, or null when no pairing
+   * qualifies.
+   */
+  linkPairing(
+    code: string,
+    room: string,
+    now: Date,
+    expiresAt: Date,
+  ): Promise<string | null>;
+  /** Deletes pairings that expired before `before`; returns how many. */
+  deleteExpiredPairings(before: Date): Promise<number>;
 }
 
 /** In-memory PartyStore. Copies in and out, so callers cannot change stored state by accident. */
 export class MemoryStore implements PartyStore {
   private readonly rows = new Map<string, StoredParty>();
   private readonly seen = new Map<string, Map<string, Date>>();
+  private readonly positions = new Map<string, PlayPosition>();
+  private readonly pairings = new Map<string, Pairing>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
   async get(code: string) {
     const row = this.rows.get(code);
-    return row ? structuredClone(row) : null;
+    return row
+      ? structuredClone({ ...row, position: this.positions.get(code) ?? null })
+      : null;
   }
 
   async version(code: string, since: Date) {
@@ -72,6 +118,7 @@ export class MemoryStore implements PartyStore {
   async delete(code: string) {
     this.rows.delete(code);
     this.seen.delete(code);
+    this.positions.delete(code);
   }
 
   async deleteIdle(before: Date) {
@@ -105,6 +152,38 @@ export class MemoryStore implements PartyStore {
 
   async lastSeen(code: string) {
     return new Map(this.seen.get(code));
+  }
+
+  async savePosition(code: string, position: PlayPosition) {
+    if (this.rows.has(code)) this.positions.set(code, { ...position });
+  }
+
+  async createPairing(pairing: Pairing) {
+    const taken = this.pairings.get(pairing.code);
+    if (taken && taken.expiresAt.getTime() >= this.now()) return false;
+    this.pairings.set(pairing.code, structuredClone(pairing));
+    return true;
+  }
+
+  async pairingFor(screenId: string) {
+    const found = [...this.pairings.values()].find(
+      (p) => p.screenId === screenId,
+    );
+    return found ? structuredClone(found) : null;
+  }
+
+  async linkPairing(code: string, room: string, now: Date, expiresAt: Date) {
+    const pairing = this.pairings.get(code);
+    if (!pairing || pairing.room !== null || pairing.expiresAt <= now)
+      return null;
+    this.pairings.set(code, { ...pairing, room, expiresAt });
+    return pairing.screenId;
+  }
+
+  async deleteExpiredPairings(before: Date) {
+    const expired = [...this.pairings].filter(([, p]) => p.expiresAt < before);
+    for (const [code] of expired) this.pairings.delete(code);
+    return expired.length;
   }
 
   private put(party: Party, version: number) {

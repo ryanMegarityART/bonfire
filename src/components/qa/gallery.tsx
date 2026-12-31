@@ -47,7 +47,10 @@ export function Gallery({ screen }: { screen: string }) {
       search={noTracks}
       onStart={nothing}
       onTapToPlay={() => {}}
+      isPhone={fixture.isPhone ?? false}
       onTakeOver={fixture.playingElsewhere ? () => {} : null}
+      onLink={nothing}
+      onPlayHere={nothing}
       onEnd={nothing}
     />
   );

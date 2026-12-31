@@ -1,6 +1,15 @@
 "use client";
 
-import { PauseIcon, PlayIcon, SkipForwardIcon, Trash2Icon } from "lucide-react";
+import {
+  MonitorSmartphoneIcon,
+  PauseIcon,
+  PlayIcon,
+  SkipForwardIcon,
+  Trash2Icon,
+  TvIcon,
+  Volume1Icon,
+  Volume2Icon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Brand } from "@/components/brand";
 import { AddSong } from "@/components/room/add-song";
@@ -14,15 +23,18 @@ import type { PlaybackStatus } from "@/player/playback";
 import type { ClientCommand, RoomView } from "@/server/service";
 import { GuestList } from "./guest-list";
 import { Invite } from "./invite";
+import { PlayOnTv } from "./play-on-tv";
 import { PlayerElsewhere } from "./player-elsewhere";
 
 /**
- * The big screen: player, what's playing, the way in, and the queue with the host's controls. Everything
- * sits beside or below the player, never over it (YouTube's terms).
+ * The host's screen: player, what's playing, the way in, and the queue with the host's controls. Everything
+ * sits beside or below the player, never over it (YouTube's terms). Once the music plays on a TV, the
+ * player's place says so and this is the remote.
  */
 export function HostView({
   view,
   offline,
+  isPhone,
   status,
   player,
   send,
@@ -31,10 +43,14 @@ export function HostView({
   onStart,
   onTapToPlay,
   onTakeOver,
+  onLink,
+  onPlayHere,
   onEnd,
 }: {
   view: RoomView;
   offline: boolean;
+  /** A phone, where the music stops when the page is left. */
+  isPhone: boolean;
   status: PlaybackStatus;
   /** The player's own element; only shown once the music has started. */
   player: ReactNode;
@@ -48,6 +64,10 @@ export function HostView({
    * so nothing here acts on a player that is out of sight.
    */
   onTakeOver: (() => void) | null;
+  /** Moves the music to the TV showing this code. */
+  onLink: (screenCode: string) => Promise<string | null>;
+  /** Brings the music back from the TV to this browser. */
+  onPlayHere: () => Promise<string | null>;
   /** Ends the party for everyone. */
   onEnd: () => Promise<string | null>;
 }) {
@@ -64,7 +84,15 @@ export function HostView({
 
       <div className="grid grid-cols-1 content-start gap-5">
         <Notices notice={view.notice} offline={offline} />
-        {onTakeOver ? (
+        {view.onScreen ? (
+          <OnTheTv
+            started={view.started}
+            waiting={view.queue.length}
+            isPhone={isPhone}
+            onStart={onStart}
+            onPlayHere={onPlayHere}
+          />
+        ) : onTakeOver ? (
           <PlayerElsewhere onTakeOver={onTakeOver} />
         ) : (
           (player ?? (
@@ -89,8 +117,17 @@ export function HostView({
               ) : null}
             </div>
             <StatusLine status={status} onTapToPlay={onTapToPlay} />
+            {isPhone && !view.onScreen ? (
+              <p className="text-muted-foreground">
+                Music plays only while this page is open on this phone. For the
+                whole evening, play it on a TV or laptop.
+              </p>
+            ) : null}
           </div>
         ) : null}
+        {view.onScreen ? null : (
+          <PlayOnTv code={view.code} defaultOpen={isPhone} link={onLink} />
+        )}
       </div>
 
       <div className="grid grid-cols-1 content-start gap-8 lg:row-span-2">
@@ -189,9 +226,81 @@ function StartPanel({
         Start the music
       </Button>
       <FormError message={error} />
+      <p className="text-sm text-muted-foreground 2xl:text-base">
+        Have YouTube Premium? Sign in to YouTube in this browser first.
+      </p>
     </section>
   );
 }
+
+/** In the player's place while a TV plays the music: this browser is the remote. */
+function OnTheTv({
+  started,
+  waiting,
+  isPhone,
+  onStart,
+  onPlayHere,
+}: {
+  started: boolean;
+  waiting: number;
+  isPhone: boolean;
+  onStart: () => Promise<string | null>;
+  onPlayHere: () => Promise<string | null>;
+}) {
+  const [pending, setPending] = useState<"start" | "back" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  async function run(
+    which: "start" | "back",
+    work: () => Promise<string | null>,
+  ) {
+    setPending(which);
+    setError(await work());
+    setPending(null);
+  }
+  return (
+    <section
+      aria-labelledby="on-tv-title"
+      className="grid w-full content-center justify-items-start gap-4 rounded-xl border border-border bg-surface p-6 sm:min-h-72"
+    >
+      <TvIcon aria-hidden className="size-10 text-secondary" />
+      <h2 id="on-tv-title" className="text-3xl font-bold 2xl:text-5xl">
+        Playing on the TV
+      </h2>
+      <p className="max-w-[44ch] text-lg text-muted-foreground 2xl:text-2xl">
+        {started
+          ? "This is the remote. The TV shows the code for guests to join."
+          : waiting
+            ? `The TV is ready. ${waiting === 1 ? "1 song is" : `${waiting} songs are`} waiting; the top one plays first.`
+            : "The TV is ready and shows the code for guests to join."}
+      </p>
+      <div className="flex flex-wrap gap-3">
+        {started ? null : (
+          <Button
+            variant="primary"
+            size="lg"
+            pending={pending === "start"}
+            onClick={() => run("start", onStart)}
+          >
+            {pending === "start" ? null : <PlayIcon aria-hidden />}
+            Start the music
+          </Button>
+        )}
+        <Button
+          size="lg"
+          pending={pending === "back"}
+          onClick={() => run("back", onPlayHere)}
+        >
+          {pending === "back" ? null : <MonitorSmartphoneIcon aria-hidden />}
+          {isPhone ? "Play on this phone instead" : "Play here instead"}
+        </Button>
+      </div>
+      <FormError message={error} />
+    </section>
+  );
+}
+
+/** How much one press of Quieter or Louder changes the TV's volume. */
+const VOLUME_STEP = 10;
 
 function Controls({
   view,
@@ -202,10 +311,15 @@ function Controls({
   currentId: string;
   send: (command: ClientCommand) => Promise<string | null>;
 }) {
-  const [pending, setPending] = useState<"pause" | "skip" | null>(null);
+  const [pending, setPending] = useState<
+    "pause" | "skip" | "quieter" | "louder" | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(which: "pause" | "skip", command: ClientCommand) {
+  async function run(
+    which: "pause" | "skip" | "quieter" | "louder",
+    command: ClientCommand,
+  ) {
     setPending(which);
     setError(await send(command));
     setPending(null);
@@ -237,6 +351,45 @@ function Controls({
           Skip
         </Button>
       </div>
+      {view.onScreen ? (
+        <div
+          role="group"
+          aria-label={`TV volume ${view.volume}%`}
+          className="flex items-center gap-3"
+        >
+          <Button
+            size="icon"
+            aria-label="Quieter"
+            pending={pending === "quieter"}
+            disabled={view.volume <= 0}
+            onClick={() =>
+              run("quieter", {
+                type: "volume",
+                level: Math.max(0, view.volume - VOLUME_STEP),
+              })
+            }
+          >
+            {pending === "quieter" ? null : <Volume1Icon aria-hidden />}
+          </Button>
+          <span className="min-w-14 text-center text-lg font-bold tabular-nums">
+            {view.volume}%
+          </span>
+          <Button
+            size="icon"
+            aria-label="Louder"
+            pending={pending === "louder"}
+            disabled={view.volume >= 100}
+            onClick={() =>
+              run("louder", {
+                type: "volume",
+                level: Math.min(100, view.volume + VOLUME_STEP),
+              })
+            }
+          >
+            {pending === "louder" ? null : <Volume2Icon aria-hidden />}
+          </Button>
+        </div>
+      ) : null}
       <FormError message={error} />
     </div>
   );

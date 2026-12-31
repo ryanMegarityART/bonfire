@@ -8,6 +8,7 @@ interface YouTubePlayer {
   playVideo(): void;
   pauseVideo(): void;
   stopVideo(): void;
+  setVolume(level: number): void;
   getCurrentTime(): number;
   getDuration(): number;
   destroy(): void;
@@ -57,7 +58,8 @@ export function loadYouTubeApi(): Promise<YouTubeApi> {
       loading = undefined;
       reject(new Error(`could not load ${API_URL}`));
     };
-    document.head.append(script);
+    // appendChild, not append: the TV page runs this on browsers from before append existed.
+    document.head.appendChild(script);
   });
   return loading;
 }
@@ -70,6 +72,11 @@ interface Showing {
 }
 
 const RETRY_MS = 5_000;
+
+/** Removes every child, the old way: TV browsers from before `replaceChildren` run this too. */
+function empty(element: HTMLElement): void {
+  while (element.firstChild) element.removeChild(element.firstChild);
+}
 
 /**
  * The official, visible YouTube player inside `container`, with YouTube's own controls. The embed is
@@ -85,6 +92,7 @@ export function youTubePlayerIn(container: HTMLElement): PlayerFactory {
     // What was asked for last, applied when the embed is ready.
     let wanted: Showing | null = null;
     let made: Showing | null = null;
+    let volume: number | null = null;
 
     const show = () => {
       if (!player || !ready) return;
@@ -116,12 +124,15 @@ export function youTubePlayerIn(container: HTMLElement): PlayerFactory {
       }
       // YouTube replaces the element it is given, so give it one React does not own.
       const element = document.createElement("div");
-      container.replaceChildren(element);
+      empty(container);
+      container.appendChild(element);
       made = wanted;
       player = new api.Player(element, {
         width: "100%",
         height: "100%",
         videoId: wanted.id,
+        // YouTube's own full-screen button stays (no `fs: 0`): on an iPhone, its full-screen player is
+        // where Apple offers AirPlay and picture in picture, when there is anything to offer.
         playerVars: {
           autoplay: wanted.autoplay ? 1 : 0,
           start: wanted.start,
@@ -132,6 +143,7 @@ export function youTubePlayerIn(container: HTMLElement): PlayerFactory {
         events: {
           onReady: () => {
             ready = true;
+            if (volume !== null) player?.setVolume(volume);
             // Something else was asked for while the embed was loading.
             if (wanted !== made) show();
           },
@@ -170,6 +182,10 @@ export function youTubePlayerIn(container: HTMLElement): PlayerFactory {
         wanted = null;
         show();
       },
+      setVolume(level) {
+        volume = level;
+        if (player && ready) player.setVolume(level);
+      },
       position() {
         if (!player || !ready) return null;
         return {
@@ -180,7 +196,7 @@ export function youTubePlayerIn(container: HTMLElement): PlayerFactory {
       destroy() {
         destroyed = true;
         player?.destroy();
-        container.replaceChildren();
+        empty(container);
       },
     };
   };

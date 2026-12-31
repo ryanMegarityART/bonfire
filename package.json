@@ -15,7 +15,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "vercel-build": "node scripts/migrate-if-production.mjs && next build",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:tv": "node scripts/tv-script.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
@@ -45,6 +46,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "0.28.2",
     "eslint": "^10.17.0",
     "eslint-config-next": "^16.5.0",
     "jsdom": "^31.3.0",
@@ -64,9 +66,13 @@
         "/qa/host-empty",
         "/qa/join",
         "/qa/guest",
-        "/qa/guest-empty"
+        "/qa/guest-empty",
+        "/qa/host-remote",
+        "/qa/tv-pair",
+        "/qa/tv-play",
+        "/tv"
       ],
-      "maxRoutes": 8
+      "maxRoutes": 12
     }
   },
   "description": "Party rooms: one screen plays the music, guests add songs and vote from their phones."

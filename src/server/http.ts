@@ -4,17 +4,27 @@ import { normalizeRoomCode } from "@/lib/room-code";
 import { ApiError } from "./errors";
 import { readTextLimited, TooLargeError } from "./read-limited";
 import {
+  playerCookieName,
+  playerTokenScope,
   readCookie,
+  SCREEN_COOKIE,
+  SCREEN_TOKEN_SCOPE,
   SEAT_TOKEN_TTL_SECONDS,
   seatCookie,
   seatCookieName,
   signSeatToken,
   verifySeatToken,
 } from "./seat-token";
-import type { RoomService } from "./service";
+import { PAIRING_TTL_MS, type RoomService } from "./service";
 import { clientKey, createThrottle, type Throttle } from "./throttle";
 import type { UsageStore } from "./usage-store";
-import { parseAdd, parseCommand, parseJoin } from "./validation";
+import {
+  parseAdd,
+  parseCommand,
+  parseJoin,
+  parsePlayer,
+  parseScreenCode,
+} from "./validation";
 
 /** Largest request body accepted, in bytes; real ones are a few hundred. */
 export const MAX_BODY_BYTES = 8 * 1024;
@@ -35,6 +45,10 @@ export const ADDRESS_LIMITS = {
   search: { limit: 30, windowMs: MINUTE },
   /** Codes with no party. The code is a party's only secret, so guessing has to be slow. */
   miss: { limit: 60, windowMs: 10 * MINUTE },
+  /** New TV codes: a TV asks for one every 10 minutes, so this leaves room for a house full of them. */
+  pair: { limit: 30, windowMs: 10 * MINUTE },
+  /** Tries at a TV code, right or wrong: six digits are only safe if guessing them is slow. */
+  link: { limit: 20, windowMs: 10 * MINUTE },
 } as const;
 
 /** Parties one address may start, counted in the database so it holds across servers. */
@@ -72,6 +86,14 @@ export interface HttpApi {
   search(request: Request, code: string): Promise<Response>;
   /** Answers 204 when the command ended the party. */
   command(request: Request, code: string): Promise<Response>;
+  /** What the player did (a song ended, a pause, its position), from the screen or host that plays. 204. */
+  player(request: Request, code: string): Promise<Response>;
+  /** A new code for a screen to show, with the cookie that later proves it is that screen. */
+  pair(request: Request): Promise<Response>;
+  /** The state of this screen's pairing; once linked, it hands over the screen's player seat. */
+  pairing(request: Request): Promise<Response>;
+  /** The host moves the music to the screen showing the code in the body. */
+  link(request: Request, code: string): Promise<Response>;
 }
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -201,6 +223,14 @@ export function createHttpApi(
       now(),
     );
 
+  const screenIdFrom = (request: Request, code: string) =>
+    verifySeatToken(
+      config.secret,
+      playerTokenScope(code),
+      readCookie(request.headers.get("cookie"), playerCookieName(code)),
+      now(),
+    );
+
   const withSeat = (body: unknown, code: string, memberId: string) => {
     const expiresAt = now() + SEAT_TOKEN_TTL_SECONDS * 1000;
     const token = signSeatToken(config.secret, code, memberId, expiresAt);
@@ -293,6 +323,7 @@ export function createHttpApi(
           code,
           memberId,
           since && /^\d{1,9}$/.test(since) ? Number(since) : undefined,
+          screenIdFrom(request, code),
         );
         return view ? json(view) : nothing();
       }),
@@ -325,6 +356,92 @@ export function createHttpApi(
         const command = parseCommand(await readJson(request));
         const view = await service.command(code, memberId, command);
         return view ? json(view) : nothing();
+      }),
+
+    player: (request, raw) =>
+      guard(async () => {
+        const code = roomCode(raw);
+        limitAddress("command", request);
+        const seats = [
+          screenIdFrom(request, code),
+          memberIdFrom(request, code),
+        ];
+        if (!seats.some(Boolean))
+          throw new ApiError(403, "not-in-room", "Join the party first.");
+        await service.player(code, seats, parsePlayer(await readJson(request)));
+        return nothing();
+      }),
+
+    pair: (request) =>
+      guard(async () => {
+        limitAddress("pair", request);
+        const { code, screenId, expiresAt } = await service.pair();
+        // Twice the code's life: a screen linked in the code's last moment still collects its seat.
+        const token = signSeatToken(
+          config.secret,
+          SCREEN_TOKEN_SCOPE,
+          screenId,
+          expiresAt + PAIRING_TTL_MS,
+        );
+        return Response.json(
+          { state: "waiting", code, expiresAt },
+          {
+            headers: {
+              ...NO_STORE,
+              "Set-Cookie": seatCookie(
+                "",
+                token,
+                config.secureCookies,
+                SCREEN_COOKIE,
+                (2 * PAIRING_TTL_MS) / 1000,
+              ),
+            },
+          },
+        );
+      }),
+
+    pairing: (request) =>
+      guard(async () => {
+        limitAddress("view", request);
+        const screenId = verifySeatToken(
+          config.secret,
+          SCREEN_TOKEN_SCOPE,
+          readCookie(request.headers.get("cookie"), SCREEN_COOKIE),
+          now(),
+        );
+        const state = screenId && (await service.pairing(screenId));
+        if (!screenId || !state)
+          throw new ApiError(
+            404,
+            "no-pairing",
+            "This screen's code has run out. It shows a new one.",
+          );
+        if (state.state === "waiting") return json(state);
+        const expiresAt = now() + SEAT_TOKEN_TTL_SECONDS * 1000;
+        const token = signSeatToken(
+          config.secret,
+          playerTokenScope(state.room),
+          screenId,
+          expiresAt,
+        );
+        return Response.json(state, {
+          headers: {
+            ...NO_STORE,
+            "Set-Cookie": seatCookie(
+              state.room,
+              token,
+              config.secureCookies,
+              playerCookieName(state.room),
+            ),
+          },
+        });
+      }),
+
+    link: (request, raw) =>
+      forMember(request, raw, async (code, memberId) => {
+        limitAddress("link", request);
+        const screenCode = parseScreenCode(await readJson(request));
+        return json(await service.linkScreen(code, memberId, screenCode));
       }),
   };
 }

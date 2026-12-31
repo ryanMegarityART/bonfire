@@ -1,5 +1,6 @@
 "use client";
 
+import { TvIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -66,6 +67,21 @@ export function Home() {
       </div>
 
       <div className="grid gap-8">
+        {/*
+         * First, so a TV remote reaches it at once. A plain link: TV browsers too old for the rest of
+         * this page still follow it, and /tv is built for them.
+         */}
+        <a
+          href="/tv"
+          className={buttonVariants({
+            variant: "outline",
+            size: "lg",
+            className: "min-h-20 text-xl",
+          })}
+        >
+          <TvIcon aria-hidden className="size-7" />
+          On a TV? Open the TV screen
+        </a>
         {last ? (
           <Link
             href={`/${last.isHost ? "host" : "room"}/${last.code}`}
@@ -84,7 +100,8 @@ export function Home() {
             Start a party
           </Button>
           <p className="text-muted-foreground">
-            Do this on the laptop or TV with the speakers.
+            Do this on the laptop with the speakers, or on your phone and then
+            play it on a TV.
           </p>
           <FormError message={startError} />
         </section>

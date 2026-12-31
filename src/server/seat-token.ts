@@ -6,6 +6,23 @@ export function seatCookieName(code: string): string {
   return `bonfire_seat_${code}`;
 }
 
+/**
+ * Name of the httpOnly cookie that carries a linked screen's player seat for one room. Apart from the seat
+ * cookie, so a host who links their own browser keeps the host's seat.
+ */
+export function playerCookieName(code: string): string {
+  return `bonfire_player_${code}`;
+}
+
+/** Name of the httpOnly cookie of a screen waiting to be linked. */
+export const SCREEN_COOKIE = "bonfire_screen";
+
+/** What player tokens sign in place of the room code, so a seat token is never a player token. */
+export const playerTokenScope = (code: string) => `player-${code}`;
+
+/** What a waiting screen's token signs in place of a room code. */
+export const SCREEN_TOKEN_SCOPE = "screen";
+
 /** How long a seat token (and its cookie) stays valid. */
 export const SEAT_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7;
 
@@ -79,11 +96,13 @@ export function seatCookie(
   code: string,
   token: string,
   secure: boolean,
+  name = seatCookieName(code),
+  maxAgeSeconds = SEAT_TOKEN_TTL_SECONDS,
 ): string {
   return [
-    `${seatCookieName(code)}=${token}`,
+    `${name}=${token}`,
     "Path=/",
-    `Max-Age=${SEAT_TOKEN_TTL_SECONDS}`,
+    `Max-Age=${maxAgeSeconds}`,
     "HttpOnly",
     "SameSite=Lax",
     ...(secure ? ["Secure"] : []),

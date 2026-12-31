@@ -8,6 +8,7 @@ import {
   timestamp,
 } from "drizzle-orm/pg-core";
 import type { Party, Track } from "@/core";
+import type { PlayPosition } from "../store";
 
 /** All tables live in the `bonfire` schema (factory shared-database rule: one schema per app). */
 export const bonfire = pgSchema("bonfire");
@@ -19,6 +20,8 @@ export const rooms = bonfire.table(
     code: text("code").primaryKey(),
     version: integer("version").notNull().default(0),
     data: jsonb("data").$type<Party>().notNull(),
+    /** Where the player is in the current song. Saved without a new version, so polls stay cheap. */
+    position: jsonb("position").$type<PlayPosition>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -63,4 +66,16 @@ export const searches = bonfire.table(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (table) => [index("searches_expires_at_idx").on(table.expiresAt)],
+);
+
+/** Screens (TVs) waiting to be linked to a party by the short code they show, and those just linked. */
+export const pairings = bonfire.table(
+  "pairings",
+  {
+    code: text("code").primaryKey(),
+    screenId: text("screen_id").notNull().unique(),
+    room: text("room"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("pairings_expires_at_idx").on(table.expiresAt)],
 );

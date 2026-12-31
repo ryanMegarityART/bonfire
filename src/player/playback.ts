@@ -17,6 +17,8 @@ export type PlaybackStatus =
 /** The part of the party the player follows. */
 export type PlaybackView = Pick<PartyView, "paused"> & {
   current: { id: string; track: { id: string } } | null;
+  /** The party's volume, 0 to 100; absent leaves the player's own. */
+  volume?: number;
 };
 
 /** What the controller needs from outside. */
@@ -54,6 +56,7 @@ export class PlaybackController {
   private readonly player: Player;
   private item: string | null = null;
   private paused = false;
+  private volume: number | undefined;
   private heard = false;
   private loadedAt = 0;
   private finishing = false;
@@ -75,12 +78,23 @@ export class PlaybackController {
   /** Follows the latest view of the party. Call it with every new view. */
   sync(view: PlaybackView): void {
     if (this.destroyed) return;
+    if (view.volume !== undefined && view.volume !== this.volume) {
+      this.volume = view.volume;
+      this.player.setVolume(view.volume);
+    }
     if (view.current?.id !== (this.item ?? undefined)) this.change(view);
     else if (view.current && view.paused !== this.paused) {
       this.paused = view.paused;
       if (view.paused) this.player.pause();
       else this.resume();
     }
+  }
+
+  /** Where the current song is, for handing over to another screen; null when nothing is heard. */
+  position(): { itemId: string; seconds: number; duration: number } | null {
+    if (!this.item || !this.heard) return null;
+    const position = this.player.position();
+    return position ? { itemId: this.item, ...position } : null;
   }
 
   /** Starts the sound from a tap on the page, which is what browsers insist on. */

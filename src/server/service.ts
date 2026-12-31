@@ -5,6 +5,8 @@ import {
   join,
   MAX_MEMBERS,
   newParty,
+  playerSeat,
+  randomInt,
   requireHost,
   requireMember,
   viewFor,
@@ -21,20 +23,47 @@ import { generateRoomCode } from "@/lib/room-code";
 import { ROOM_IDLE_LIMIT_MS } from "./cleanup";
 import { ApiError } from "./errors";
 import type { SongSearch } from "./song-search";
-import type { PartyStore } from "./store";
+import type { PartyStore, PlayPosition } from "./store";
 
 /** What the API sends a browser: its view of the party, plus facts about the server. */
 export interface RoomView extends PartyView {
   /** Whether this server can search for songs (it has a YouTube API key). */
   canSearch: boolean;
+  /**
+   * For the browser that plays the music: where the current song had got to, by now, so a new player
+   * carries on from there. Null for everyone else, and when nothing is known.
+   */
+  position: { itemId: string; seconds: number } | null;
 }
 
 /**
- * The commands a browser sends as they are; adding a song goes through `addLink`. `end` is the host ending
- * the party, which deletes it.
+ * The commands a browser sends as they are; adding a song goes through `addLink`, and a screen is linked
+ * through `linkScreen`. `end` is the host ending the party, which deletes it; `play-here` moves the music
+ * back to the host's own browser.
  */
 export type ClientCommand =
-  Exclude<PartyCommand, { type: "add" }> | { type: "end" };
+  | Exclude<PartyCommand, { type: "add" } | { type: "move-player" }>
+  | { type: "end" }
+  | { type: "play-here" };
+
+/** What a linked screen may tell the party: what its player did. */
+export type PlayerCommand =
+  | Extract<PartyCommand, { type: "advance" } | { type: "pause" }>
+  | { type: "position"; itemId: string; seconds: number; duration?: number };
+
+/** A screen's pairing as the screen sees it. */
+export type PairingState =
+  | { state: "waiting"; code: string; expiresAt: number }
+  | { state: "linked"; room: string };
+
+/** How long a screen's code can be used, and how long a linked screen has to collect its seat. */
+export const PAIRING_TTL_MS = 10 * 60 * 1000;
+
+/** Digits in a screen's code: easy on a phone's number pad, and only good for 10 minutes. */
+export const PAIRING_CODE_LENGTH = 6;
+
+/** A remembered position is trusted for this long; after that a new player starts the song again. */
+export const POSITION_TRUSTED_MS = 6 * 60 * 60 * 1000;
 
 /** Everything the service needs from outside, injected so tests can fake it. */
 export interface ServiceDeps {
@@ -108,11 +137,15 @@ export interface RoomService {
     memberId: string | null,
     admit?: () => void,
   ): Promise<{ memberId: string; view: RoomView }>;
-  /** The party as this member sees it, or null when it is still at version `since`. */
+  /**
+   * The party as this member sees it, or null when it is still at version `since`. `screenId` is the screen
+   * seat this browser holds for the party, if any.
+   */
   view(
     code: string,
     memberId: string | null,
     since?: number,
+    screenId?: string | null,
   ): Promise<RoomView | null>;
   /** Adds the song behind a pasted link. */
   addLink(
@@ -133,6 +166,28 @@ export interface RoomService {
     memberId: string | null,
     command: ClientCommand,
   ): Promise<RoomView | null>;
+  /**
+   * What the player did, from a browser holding these seats (a screen's player seat, the member seat):
+   * the one that plays is used, else the host's. Positions from a browser that does not play are refused.
+   */
+  player(
+    code: string,
+    seats: (string | null)[],
+    command: PlayerCommand,
+  ): Promise<void>;
+  /** A new pairing for a screen, with its own new seat id. */
+  pair(): Promise<{ code: string; screenId: string; expiresAt: number }>;
+  /** The pairing of this screen; null when it has none or it has expired. */
+  pairing(screenId: string): Promise<PairingState | null>;
+  /**
+   * Moves party `code`'s music to the screen showing `screenCode`, for the host only. The code works once
+   * and only while it is fresh.
+   */
+  linkScreen(
+    code: string,
+    memberId: string | null,
+    screenCode: string,
+  ): Promise<RoomView>;
 }
 
 /** Builds the service. */
@@ -145,10 +200,28 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     party: Party,
     version: number,
     memberId: string | null,
-  ): RoomView => ({
-    ...viewFor(party, version, memberId),
-    canSearch: deps.search !== null,
-  });
+    screenId: string | null = null,
+    position: PlayPosition | null = null,
+  ): RoomView => {
+    const seen = viewFor(party, version, memberId, screenId);
+    return {
+      ...seen,
+      canSearch: deps.search !== null,
+      position: seen.isPlayer ? positionNow(party, position) : null,
+    };
+  };
+
+  /** Where the current song has got to by now, going by the player's last report. */
+  const positionNow = (party: Party, position: PlayPosition | null) => {
+    if (!position || position.itemId !== party.current?.id) return null;
+    const elapsed = now() - position.at;
+    if (elapsed < 0 || elapsed > POSITION_TRUSTED_MS) return null;
+    const seconds = position.seconds + (party.paused ? 0 : elapsed / 1000);
+    // Past the end, the old player stopped without saying so: start the song again rather than skip it.
+    if (position.duration !== undefined && seconds >= position.duration)
+      return null;
+    return { itemId: position.itemId, seconds: Math.floor(seconds) };
+  };
 
   const expiredBefore = () => new Date(now() - ROOM_IDLE_LIMIT_MS);
 
@@ -282,15 +355,15 @@ export function createRoomService(deps: ServiceDeps): RoomService {
       return { memberId: seat!, view: view(party, version, seat) };
     },
 
-    async view(code, memberId, since) {
+    async view(code, memberId, since, screenId = null) {
       if (memberId) await markSeen(code, memberId);
       if (
         since !== undefined &&
         (await store.version(code, expiredBefore())) === since
       )
         return null;
-      const { party, version } = await load(code);
-      return view(party, version, memberId);
+      const { party, version, position } = await load(code);
+      return view(party, version, memberId, screenId, position ?? null);
     },
 
     async addLink(code, memberId, link) {
@@ -353,8 +426,97 @@ export function createRoomService(deps: ServiceDeps): RoomService {
         await store.delete(code);
         return null;
       }
+      const change: PartyCommand =
+        command.type === "play-here"
+          ? { type: "move-player", screenId: null }
+          : command;
       const { party, version } = await update(code, (p) =>
-        applyCommand(p, memberId, command, now()),
+        applyCommand(p, memberId, change, now()),
+      );
+      return view(party, version, memberId);
+    },
+
+    async player(code, seats, command) {
+      const held = seats.filter((seat): seat is string => seat !== null);
+      // A browser may hold an old screen's seat and the host's: the one that plays now counts.
+      const pick = (party: Party) =>
+        held.find((seat) => seat === playerSeat(party)) ??
+        held.find((seat) => seat === party.hostId) ??
+        held[0] ??
+        null;
+      if (command.type !== "position") {
+        await update(code, (p) => applyCommand(p, pick(p), command, now()));
+        return;
+      }
+      const { party } = await load(code);
+      if (pick(party) !== playerSeat(party))
+        throw new ApiError(
+          403,
+          "not-player",
+          "The music plays somewhere else now.",
+        );
+      // About a song that has already gone: nothing to remember.
+      if (party.current?.id !== command.itemId) return;
+      await store.savePosition(code, {
+        itemId: command.itemId,
+        seconds: command.seconds,
+        duration: command.duration,
+        at: now(),
+      });
+    },
+
+    async pair() {
+      const expiresAt = now() + PAIRING_TTL_MS;
+      const screenId = newId();
+      for (let attempt = 0; attempt < 10; attempt++) {
+        let code = "";
+        for (let i = 0; i < PAIRING_CODE_LENGTH; i++)
+          code += String(randomInt(deps.rng, 10));
+        const pairing = {
+          code,
+          screenId,
+          expiresAt: new Date(expiresAt),
+          room: null,
+        };
+        if (await store.createPairing(pairing))
+          return { code, screenId, expiresAt };
+      }
+      throw new ApiError(
+        503,
+        "no-code",
+        "Could not find a free TV code. Try again.",
+      );
+    },
+
+    async pairing(screenId) {
+      const found = await store.pairingFor(screenId);
+      if (!found || found.expiresAt.getTime() <= now()) return null;
+      return found.room
+        ? { state: "linked", room: found.room }
+        : {
+            state: "waiting",
+            code: found.code,
+            expiresAt: found.expiresAt.getTime(),
+          };
+    },
+
+    async linkScreen(code, memberId, screenCode) {
+      // The host's seat first, so a guest who scanned the TV cannot use up its code.
+      requireHost((await load(code)).party, memberId);
+      const screenId = await store.linkPairing(
+        screenCode,
+        code,
+        new Date(now()),
+        new Date(now() + PAIRING_TTL_MS),
+      );
+      if (!screenId)
+        throw new ApiError(
+          404,
+          "no-screen",
+          "No TV is showing that code. Check the code on the TV: it changes every 10 minutes.",
+        );
+      const { party, version } = await update(code, (p) =>
+        applyCommand(p, memberId, { type: "move-player", screenId }, now()),
       );
       return view(party, version, memberId);
     },
