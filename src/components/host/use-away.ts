@@ -20,8 +20,9 @@ export function useIsPhone(): boolean {
 
 /**
  * On a phone that plays the music, leaving the page stops it (iOS pauses embedded YouTube, and YouTube's
- * rules forbid playing in the background). So the party is paused as the page goes, and guests see
- * "Paused" rather than a song that seems to play; coming back carries on, through `resume`.
+ * rules forbid playing in the background). So the party is paused as the page goes ("away", which linking
+ * a TV meanwhile undoes), and guests see "Paused" rather than a song that seems to play; coming back
+ * carries on, through `resume`, which must leave alone a pause the host chose meanwhile.
  */
 export function usePauseWhileAway(
   code: string,

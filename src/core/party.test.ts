@@ -9,6 +9,7 @@ import {
   MAX_WAITING_PER_GUEST,
   newParty,
   viewFor,
+  withoutScreen,
   type Party,
   type PartyCommand,
 } from "./party";
@@ -182,6 +183,34 @@ describe("host-only actions", () => {
       false,
     );
     expect(run(p, ["h", { type: "remove", itemId: "y" }]).queue).toEqual([]);
+  });
+
+  it("resumes a pause made for a reason only when asked about that reason", () => {
+    const away = run(p, ["h", { type: "pause", paused: true, reason: "away" }]);
+    expect(viewFor(away, 0, "a").pauseReason).toBe("away");
+    const back = run(away, [
+      "h",
+      { type: "pause", paused: false, reason: "away" },
+    ]);
+    expect(back.paused).toBe(false);
+    expect(viewFor(back, 0, "a").pauseReason).toBeNull();
+
+    // The host chose this pause: coming back to the page leaves it alone.
+    const chosen = run(p, ["h", { type: "pause", paused: true }]);
+    expect(
+      run(chosen, ["h", { type: "pause", paused: false, reason: "away" }]),
+    ).toBe(chosen);
+    expect(viewFor(chosen, 0, "a").pauseReason).toBeNull();
+    // A later pause report does not turn an away pause into the host's.
+    expect(run(away, ["h", { type: "pause", paused: true }])).toBe(away);
+    // The host's own Resume works whatever the reason.
+    const failing = run(p, [
+      "h",
+      { type: "pause", paused: true, reason: "failing" },
+    ]);
+    expect(run(failing, ["h", { type: "pause", paused: false }])).toMatchObject(
+      { paused: false, pauseReason: null },
+    );
   });
 });
 
@@ -366,6 +395,27 @@ describe("a linked screen", () => {
     expect(back.screen).toBeNull();
     expect(viewFor(back, 0, "h").isPlayer).toBe(true);
     expect(viewFor(back, 0, null, "tv2").isPlayer).toBe(false);
+  });
+
+  it("carries on playing on the TV when the phone paused only by leaving the page", () => {
+    const away = run(started(), [
+      "h",
+      { type: "pause", paused: true, reason: "away" },
+    ]);
+    expect(run(away, ["h", toScreen("tv")])).toMatchObject({
+      paused: false,
+      pauseReason: null,
+    });
+    const chosen = run(started(), ["h", { type: "pause", paused: true }]);
+    expect(run(chosen, ["h", toScreen("tv")]).paused).toBe(true);
+  });
+
+  it("lets the screen that plays let go, and no other", () => {
+    const linked = run(started(), ["h", toScreen("tv")]);
+    expect(withoutScreen(linked, "tv").screen).toBeNull();
+    expect(withoutScreen(linked, "old-tv")).toBe(linked);
+    expect(withoutScreen(linked, null)).toBe(linked);
+    expect(withoutScreen(started(), "tv").screen).toBeUndefined();
   });
 
   it("keeps the volume between 0 and 100, for the host only", () => {

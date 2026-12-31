@@ -7,6 +7,15 @@ export interface StoredParty {
   updatedAt: Date;
   /** Where the player last said it was; kept apart from the party, so saving it changes no version. */
   position?: PlayPosition | null;
+  /** When the linked screen (party.screen) last said it was there; null when unknown or no screen. */
+  screenHeardAt?: Date | null;
+}
+
+/** What a poll needs to know without loading the party. */
+export interface PartyPulse {
+  version: number;
+  /** As StoredParty.screenHeardAt. */
+  screenHeardAt: Date | null;
 }
 
 /** How far into a song the player was, and when it said so. */
@@ -34,10 +43,10 @@ export interface Pairing {
 export interface PartyStore {
   get(code: string): Promise<StoredParty | null>;
   /**
-   * Just the version, so a poll that finds nothing new stays cheap; null when there is no such party, or
-   * it has not changed since `since` (it has expired).
+   * Just the version and when its screen was last heard from, so a poll that finds nothing new stays cheap;
+   * null when there is no such party, or it has not changed since `since` (it has expired).
    */
-  version(code: string, since: Date): Promise<number | null>;
+  pulse(code: string, since: Date): Promise<PartyPulse | null>;
   /** Inserts a new party at version 0; false when the code is taken. */
   create(party: Party): Promise<boolean>;
   /** Saves `party` if the stored version is still `expectedVersion`; the new version, or null on a conflict. */
@@ -55,7 +64,15 @@ export interface PartyStore {
   deleteUnused(before: Date, limit: number): Promise<number>;
   /** Records that these members' browsers were here at `at`. Skips ids that are not in the party (any more). */
   markSeen(code: string, memberIds: string[], at: Date): Promise<void>;
-  /** When each member was last seen, by member id; members never marked are missing. */
+  /**
+   * Records that the party's linked screen was here at `at`; nothing happens unless `screenId` is the
+   * screen that plays party `code` now.
+   */
+  markScreenSeen(code: string, screenId: string, at: Date): Promise<void>;
+  /**
+   * When each member was last seen, by member id; members never marked are missing. It may also hold the
+   * linked screen's id, which is no member.
+   */
   lastSeen(code: string): Promise<Map<string, Date>>;
   /** Remembers where the player is in the current song. Nothing happens when the party is gone. */
   savePosition(code: string, position: PlayPosition): Promise<void>;
@@ -63,6 +80,8 @@ export interface PartyStore {
   createPairing(pairing: Pairing): Promise<boolean>;
   /** The pairing of this screen, expired or not; null when there is none. */
   pairingFor(screenId: string): Promise<Pairing | null>;
+  /** The screen id of the waiting pairing with this code, unexpired at `now`; null when there is none. */
+  waitingPairing(code: string, now: Date): Promise<string | null>;
   /**
    * Links the waiting, unexpired pairing with this code to party `room`, once only, and keeps it until
    * `expiresAt` so the screen can collect its seat. Returns its screen id, or null when no pairing
@@ -90,13 +109,19 @@ export class MemoryStore implements PartyStore {
   async get(code: string) {
     const row = this.rows.get(code);
     return row
-      ? structuredClone({ ...row, position: this.positions.get(code) ?? null })
+      ? structuredClone({
+          ...row,
+          position: this.positions.get(code) ?? null,
+          screenHeardAt: this.screenHeardAt(code),
+        })
       : null;
   }
 
-  async version(code: string, since: Date) {
+  async pulse(code: string, since: Date) {
     const row = this.rows.get(code);
-    return row && row.updatedAt >= since ? row.version : null;
+    return row && row.updatedAt >= since
+      ? { version: row.version, screenHeardAt: this.screenHeardAt(code) }
+      : null;
   }
 
   async create(party: Party) {
@@ -150,6 +175,14 @@ export class MemoryStore implements PartyStore {
     this.seen.set(code, seen);
   }
 
+  async markScreenSeen(code: string, screenId: string, at: Date) {
+    const row = this.rows.get(code);
+    if (!row || row.party.screen?.id !== screenId) return;
+    const seen = this.seen.get(code) ?? new Map<string, Date>();
+    seen.set(screenId, at);
+    this.seen.set(code, seen);
+  }
+
   async lastSeen(code: string) {
     return new Map(this.seen.get(code));
   }
@@ -172,6 +205,13 @@ export class MemoryStore implements PartyStore {
     return found ? structuredClone(found) : null;
   }
 
+  async waitingPairing(code: string, now: Date) {
+    const pairing = this.pairings.get(code);
+    return pairing && pairing.room === null && pairing.expiresAt > now
+      ? pairing.screenId
+      : null;
+  }
+
   async linkPairing(code: string, room: string, now: Date, expiresAt: Date) {
     const pairing = this.pairings.get(code);
     if (!pairing || pairing.room !== null || pairing.expiresAt <= now)
@@ -184,6 +224,11 @@ export class MemoryStore implements PartyStore {
     const expired = [...this.pairings].filter(([, p]) => p.expiresAt < before);
     for (const [code] of expired) this.pairings.delete(code);
     return expired.length;
+  }
+
+  private screenHeardAt(code: string): Date | null {
+    const screen = this.rows.get(code)?.party.screen;
+    return (screen && this.seen.get(code)?.get(screen.id)) || null;
   }
 
   private put(party: Party, version: number) {

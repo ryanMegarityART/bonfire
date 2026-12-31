@@ -28,11 +28,11 @@ describeWithPostgres("DrizzleStore", (database) => {
       "updatedAt",
       expect.any(Date),
     );
-    expect(await store.version("BCDFGH", new Date(0))).toBe(0);
+    expect((await store.pulse("BCDFGH", new Date(0)))?.version).toBe(0);
     expect(await store.get("HJKMNP")).toBeNull();
-    expect(await store.version("HJKMNP", new Date(0))).toBeNull();
+    expect(await store.pulse("HJKMNP", new Date(0))).toBeNull();
     const later = new Date(Date.now() + 60_000);
-    expect(await store.version("BCDFGH", later)).toBeNull();
+    expect(await store.pulse("BCDFGH", later)).toBeNull();
   });
 
   it("saves only over the version that was read", async () => {
@@ -106,7 +106,7 @@ describeWithPostgres("DrizzleStore", (database) => {
       ]),
     );
     expect(await store.lastSeen("HJKMNP")).toEqual(new Map());
-    expect(await store.version("BCDFGH", new Date(0))).toBe(0);
+    expect((await store.pulse("BCDFGH", new Date(0)))?.version).toBe(0);
   });
 
   it("keeps the player's position without a new version", async () => {
@@ -176,5 +176,49 @@ describeWithPostgres("DrizzleStore", (database) => {
     });
     expect(await store.deleteExpiredPairings(now)).toBe(1);
     expect(await store.pairingFor("tv-4")).not.toBeNull();
+  });
+
+  it("hears only the screen that plays the party, without a new version", async () => {
+    await store.create(party);
+    expect(await store.pulse("BCDFGH", new Date(0))).toEqual({
+      version: 0,
+      screenHeardAt: null,
+    });
+    const at = new Date(Date.now() - 5_000);
+    // No screen linked yet: nothing is recorded.
+    await store.markScreenSeen("BCDFGH", "tv", at);
+    expect((await store.get("BCDFGH"))?.screenHeardAt).toBeNull();
+    await store.save(0, { ...party, screen: { id: "tv" } });
+    await store.markScreenSeen("BCDFGH", "old-tv", at);
+    expect((await store.get("BCDFGH"))?.screenHeardAt).toBeNull();
+    await store.markScreenSeen("BCDFGH", "tv", at);
+    expect(await store.pulse("BCDFGH", new Date(0))).toEqual({
+      version: 1,
+      screenHeardAt: at,
+    });
+    expect((await store.get("BCDFGH"))?.screenHeardAt).toEqual(at);
+    // The music back with the host: no screen to hear.
+    await store.save(1, { ...party, screen: null });
+    expect(
+      (await store.pulse("BCDFGH", new Date(0)))?.screenHeardAt,
+    ).toBeNull();
+  });
+
+  it("finds a waiting code without using it up", async () => {
+    const now = new Date();
+    const later = new Date(now.getTime() + 600_000);
+    await store.createPairing({
+      code: "444444",
+      screenId: "tv-6",
+      expiresAt: later,
+      room: null,
+    });
+    expect(await store.waitingPairing("444444", now)).toBe("tv-6");
+    expect(await store.waitingPairing("444444", later)).toBeNull();
+    expect(await store.waitingPairing("555555", now)).toBeNull();
+    expect(await store.linkPairing("444444", "BCDFGH", now, later)).toBe(
+      "tv-6",
+    );
+    expect(await store.waitingPairing("444444", now)).toBeNull();
   });
 });

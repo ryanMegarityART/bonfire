@@ -4,6 +4,12 @@ import type { ClientCommand, PlayerCommand } from "./service";
 
 const itemId = z.string().min(1).max(64);
 
+const pause = z.object({
+  type: z.literal("pause"),
+  paused: z.boolean(),
+  reason: z.enum(["away", "failing"]).optional(),
+});
+
 const commandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("vote"),
@@ -11,7 +17,7 @@ const commandSchema = z.discriminatedUnion("type", [
     vote: z.union([z.literal(1), z.literal(-1), z.literal(0)]),
   }),
   z.object({ type: z.literal("start") }),
-  z.object({ type: z.literal("pause"), paused: z.boolean() }),
+  pause,
   z.object({
     type: z.literal("advance"),
     itemId,
@@ -31,7 +37,8 @@ const commandSchema = z.discriminatedUnion("type", [
 ]);
 
 const playerSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("pause"), paused: z.boolean() }),
+  pause,
+  z.object({ type: z.literal("release") }),
   z.object({
     type: z.literal("advance"),
     itemId,

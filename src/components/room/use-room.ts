@@ -56,8 +56,23 @@ export function useRoom(
       if (document.hidden && !whileHidden && latest.current) return;
       polling = true;
       try {
-        const next = await roomApi.view(code, latest.current?.version);
-        if (!stopped) accept(next);
+        const { view: next, screenLost } = await roomApi.poll(
+          code,
+          latest.current?.version,
+        );
+        if (stopped) return;
+        accept(next);
+        // The TV can go quiet, or come back, while nothing else changes.
+        const shown = latest.current;
+        if (
+          !next &&
+          shown &&
+          screenLost !== null &&
+          shown.screenLost !== screenLost
+        ) {
+          latest.current = { ...shown, screenLost };
+          setView(latest.current);
+        }
       } catch (e) {
         if (stopped) return;
         // Only the party API's own 404 is final. Everything else may pass, so keep asking.

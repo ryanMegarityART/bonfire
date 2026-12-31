@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { PartyError, type PartyErrorCode } from "@/core";
+import { SCREEN_LOST_HEADER } from "@/lib/api-headers";
 import { normalizeRoomCode } from "@/lib/room-code";
 import { ApiError } from "./errors";
 import { readTextLimited, TooLargeError } from "./read-limited";
@@ -47,8 +48,6 @@ export const ADDRESS_LIMITS = {
   miss: { limit: 60, windowMs: 10 * MINUTE },
   /** New TV codes: a TV asks for one every 10 minutes, so this leaves room for a house full of them. */
   pair: { limit: 30, windowMs: 10 * MINUTE },
-  /** Tries at a TV code, right or wrong: six digits are only safe if guessing them is slow. */
-  link: { limit: 20, windowMs: 10 * MINUTE },
 } as const;
 
 /** Parties one address may start, counted in the database so it holds across servers. */
@@ -58,7 +57,14 @@ export const CREATE_LIMIT = { limit: 10, windowMs: 60 * MINUTE } as const;
 export const MEMBER_LIMITS = {
   add: { limit: 12, windowMs: MINUTE },
   search: { limit: 8, windowMs: MINUTE },
+  /**
+   * Tries at a TV code, right or wrong, by host seat: six digits are only safe if guessing them is slow.
+   * Counted only once the host's seat is checked, so a guest on the same Wi-Fi cannot use them up.
+   */
+  link: { limit: 20, windowMs: 10 * MINUTE },
 } as const;
+
+export { SCREEN_LOST_HEADER };
 
 /** Settings for the HTTP layer. */
 export interface HttpConfig {
@@ -163,10 +169,12 @@ export function createHttpApi(
       createThrottle({ ...limits, now }),
     ]),
   ) as Record<keyof typeof ADDRESS_LIMITS, Throttle>;
-  const byMember = {
-    add: createThrottle({ ...MEMBER_LIMITS.add, now }),
-    search: createThrottle({ ...MEMBER_LIMITS.search, now }),
-  };
+  const byMember = Object.fromEntries(
+    Object.entries(MEMBER_LIMITS).map(([name, limits]) => [
+      name,
+      createThrottle({ ...limits, now }),
+    ]),
+  ) as Record<keyof typeof MEMBER_LIMITS, Throttle>;
 
   const slowDown = () =>
     new ApiError(429, "slow-down", "That's a lot at once. Wait a minute.");
@@ -252,8 +260,9 @@ export function createHttpApi(
 
   /**
    * `guard` for a request about one party: `work` gets its code and this browser's member id. An address
-   * that keeps asking for parties that do not exist is refused, except by browsers with a seat, so a
-   * guesser on the party's Wi-Fi cannot shut out the people already in.
+   * that keeps asking for parties that do not exist is refused, except by browsers with a seat (a member's,
+   * or a linked screen's player seat), so a guesser on the party's Wi-Fi cannot shut out the people already
+   * in, nor the TV.
    */
   const forParty = (
     request: Request,
@@ -263,15 +272,15 @@ export function createHttpApi(
     guard(async () => {
       const code = roomCode(raw);
       const memberId = memberIdFrom(request, code);
+      const seated = Boolean(memberId || screenIdFrom(request, code));
       const key = addressKey(request);
-      if (!memberId && key !== null && byAddress.miss.full(key))
-        throw slowDown();
+      if (!seated && key !== null && byAddress.miss.full(key)) throw slowDown();
       try {
         return await work(code, memberId);
       } catch (error) {
         // A browser with a seat is not guessing: its party has ended, as it has for everyone on that Wi-Fi.
         if (
-          !memberId &&
+          !seated &&
           key &&
           error instanceof ApiError &&
           error.code === "no-room"
@@ -325,7 +334,14 @@ export function createHttpApi(
           since && /^\d{1,9}$/.test(since) ? Number(since) : undefined,
           screenIdFrom(request, code),
         );
-        return view ? json(view) : nothing();
+        if (!("unchanged" in view)) return json(view);
+        return new Response(null, {
+          status: 204,
+          headers: {
+            ...NO_STORE,
+            [SCREEN_LOST_HEADER]: view.screenLost ? "1" : "0",
+          },
+        });
       }),
 
     add: (request, raw) =>
@@ -439,9 +455,12 @@ export function createHttpApi(
 
     link: (request, raw) =>
       forMember(request, raw, async (code, memberId) => {
-        limitAddress("link", request);
         const screenCode = parseScreenCode(await readJson(request));
-        return json(await service.linkScreen(code, memberId, screenCode));
+        return json(
+          await service.linkScreen(code, memberId, screenCode, () =>
+            limitMember("link", memberId),
+          ),
+        );
       }),
   };
 }

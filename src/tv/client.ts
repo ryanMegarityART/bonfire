@@ -16,10 +16,17 @@ import { guests, isOk, nextFocus, spacedScreenCode, spelled } from "./format";
 /** The party this TV plays, so a reload carries on. */
 const PARTY_KEY = "bonfire:tv-party";
 const PAIRING_POLL_MS = 2_000;
+/** A TV left waiting asks less often after this long, ... */
+const PAIRING_SLOW_AFTER_MS = 5 * 60_000;
+const PAIRING_SLOW_POLL_MS = 10_000;
+/** ... and stops after this long, until someone presses OK. */
+const PAIRING_STOP_AFTER_MS = 60 * 60_000;
+/** A second press within this long confirms "Show a new code" while a party plays. */
+const CONFIRM_MS = 5_000;
 const VIEW_POLL_MS = 2_500;
 const RETRY_MS = 5_000;
 /** Songs listed under "Up next"; the rest are counted. */
-const SHOWN_IN_QUEUE = 5;
+const SHOWN_IN_QUEUE = 4;
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -69,9 +76,10 @@ function showPairCode(code: string): void {
   setText("pair-code", spacedScreenCode(code));
   $("pair-code").setAttribute("aria-label", `Code ${spelled(code)}`);
   const qr = $("pair-qr") as HTMLImageElement;
-  const src = `/api/qr?path=${encodeURIComponent(`/link/${code}`)}`;
+  // ?via=tv tells the phone it came from this screen, not from a link someone sent.
+  const src = `/api/qr?path=${encodeURIComponent(`/link/${code}?via=tv`)}`;
   if (qr.getAttribute("src") !== src) qr.setAttribute("src", src);
-  setText("pair-status", "Waiting for your phone…");
+  setText("pair-status", "Waiting for the host’s phone…");
 }
 
 /** Shows party `code` as `view` has it: what plays, the way in for guests, and what is next. */
@@ -132,32 +140,53 @@ function renderParty(code: string, view: RoomView): void {
 }
 
 /**
- * Shows a code and waits for the host's phone; `note` says why, when the music has just left, and then the
- * old pairing (still linked to that party) is not asked about: a new code is.
+ * Shows a code and waits for the host's phone; `note` says why, when the music has just left. With `fresh`
+ * (always with a note) the old pairing, which may still be linked to a party, is not asked about: a new
+ * code is. Asks less often after a few minutes, and stops after an hour until OK is pressed.
  */
-function pairing(note: string | null): void {
+function pairing(note: string | null, fresh = Boolean(note)): void {
   switchTo((isStopped) => {
     show($("play"), false);
     show($("pair"), true);
+    show($("pair-live"), true);
+    show($("pair-idle"), false);
     const noteElement = $("pair-note");
     noteElement.textContent = note ?? "";
     show(noteElement, Boolean(note));
+    const since = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const later = (work: () => void, ms: number) => {
       clearTimeout(timer);
       if (!isStopped()) timer = setTimeout(work, ms);
     };
+    /** The next poll, slower after a while; after an hour, none until OK. */
+    const next = () => {
+      const waited = Date.now() - since;
+      if (waited >= PAIRING_STOP_AFTER_MS) return rest();
+      later(
+        check,
+        waited >= PAIRING_SLOW_AFTER_MS
+          ? PAIRING_SLOW_POLL_MS
+          : PAIRING_POLL_MS,
+      );
+    };
+    const rest = () => {
+      clearTimeout(timer);
+      show($("pair-live"), false);
+      show($("pair-idle"), true);
+      $("wake-button").focus();
+    };
 
-    const fresh = () => {
+    const renew = () => {
       tvApi.pair().then(
         (state) => {
           if (isStopped()) return;
           if (state.state === "waiting") showPairCode(state.code);
-          later(check, PAIRING_POLL_MS);
+          next();
         },
         () => {
           setText("pair-status", "Can't reach Bonfire. Trying again…");
-          later(fresh, RETRY_MS);
+          later(renew, RETRY_MS);
         },
       );
     };
@@ -171,12 +200,12 @@ function pairing(note: string | null): void {
             party(state.room);
           } else {
             showPairCode(state.code);
-            later(check, PAIRING_POLL_MS);
+            next();
           }
         },
         (error: unknown) => {
           // The code ran out: show the next one, with nothing to press.
-          if (error instanceof TvApiError && error.status === 404) fresh();
+          if (error instanceof TvApiError && error.status === 404) renew();
           else {
             setText("pair-status", "Can't reach Bonfire. Trying again…");
             later(check, RETRY_MS);
@@ -186,10 +215,22 @@ function pairing(note: string | null): void {
     };
 
     // On opening, this screen may hold a code already (a reload) or have just been linked: ask first.
-    if (note) fresh();
+    if (fresh) renew();
     else check();
     return () => clearTimeout(timer);
   });
+}
+
+/**
+ * "Show a new code": works whatever this TV is doing, also when its party has gone or cannot be reached. A
+ * TV that plays a party lets go of it first (the music goes back to the host's phone), and asks for a second
+ * press, so a stray OK does not stop the music.
+ */
+let newCodeHandler: () => void = () => pairing(null, true);
+let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function newCode(): void {
+  newCodeHandler();
 }
 
 /** Plays party `code` for as long as this TV is its player. */
@@ -221,8 +262,15 @@ function party(code: string): void {
             () => true,
             () => false,
           ),
-        setPaused: (paused) => {
-          tvApi.player(code, { type: "pause", paused }).catch(() => {});
+        setPaused: (paused, reason) => {
+          tvApi
+            .player(
+              code,
+              reason
+                ? { type: "pause", paused, reason }
+                : { type: "pause", paused },
+            )
+            .catch(() => {});
         },
         onStatus: status,
       });
@@ -265,11 +313,40 @@ function party(code: string): void {
       );
     };
 
+    let asked = false;
+    // Both buttons: the waiting screen stays up while the party is still being found.
+    const label = (text: string) => {
+      setText("new-code", text);
+      setText("new-code-play", text);
+    };
+    const resetButton = () => {
+      asked = false;
+      clearTimeout(confirmTimer);
+      label("Show a new code");
+    };
+    newCodeHandler = () => {
+      if (!asked) {
+        asked = true;
+        label("Press OK again to stop and show a new code");
+        clearTimeout(confirmTimer);
+        confirmTimer = setTimeout(resetButton, CONFIRM_MS);
+        return;
+      }
+      resetButton();
+      // Best effort: if it does not arrive, the host is told the TV went quiet.
+      tvApi.player(code, { type: "release" }).catch(() => {});
+      remember(null);
+      pairing(null, true);
+    };
+    resetButton();
+
     setText("pair-status", "Finding the party…");
     loadYouTubeApi().catch(() => {});
     keepAwake();
     poll();
     return () => {
+      newCodeHandler = () => pairing(null, true);
+      resetButton();
       clearTimeout(timer);
       if (playback) playback.destroy();
       playback = null;
@@ -294,9 +371,11 @@ function status(next: PlaybackStatus): void {
       ? "Starting the song…"
       : next.kind === "unplayable"
         ? "This one can't be played here. Moving on…"
-        : next.kind === "broken"
-          ? next.message
-          : "",
+        : next.kind === "failing"
+          ? "This TV couldn't play the last few songs, so the music is paused. Every song is still in the queue: the host can resume, or play it on their phone."
+          : next.kind === "broken"
+            ? next.message
+            : "",
   );
 }
 
@@ -329,10 +408,26 @@ function focusables(): HTMLElement[] {
   return visible;
 }
 
+/** The button OK presses wherever the focus is, when one is shown: sound on, or wake up. */
+function mainButton(): HTMLElement | null {
+  if (!$("tap").hasAttribute("hidden")) return $("tap-button");
+  if (
+    !$("pair").hasAttribute("hidden") &&
+    !$("pair-idle").hasAttribute("hidden")
+  )
+    return $("wake-button");
+  return null;
+}
+
 function onKey(event: KeyboardEvent): void {
-  if (isOk(event.key, event.keyCode) && !$("tap").hasAttribute("hidden")) {
+  const main = mainButton();
+  const focused = document.activeElement;
+  // A button with the focus gets OK itself (the browser clicks it); otherwise OK presses the main one.
+  const onOther =
+    focused !== null && focused !== main && focused.tagName === "BUTTON";
+  if (isOk(event.key, event.keyCode) && main && !onOther) {
     event.preventDefault();
-    if (resumeHandler) resumeHandler();
+    main.click();
     return;
   }
   const list = focusables();
@@ -374,6 +469,9 @@ export function start(): void {
   $("tap-button").addEventListener("click", () => {
     if (resumeHandler) resumeHandler();
   });
+  $("wake-button").addEventListener("click", () => pairing(null, true));
+  $("new-code").addEventListener("click", newCode);
+  $("new-code-play").addEventListener("click", newCode);
   const fixture = (window as { bonfireTvFixture?: TvFixture }).bonfireTvFixture;
   if (fixture) return showFixture(fixture);
   const code = remembered();
