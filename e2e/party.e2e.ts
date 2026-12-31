@@ -143,7 +143,9 @@ test("the host screen recovers, plays in one tab only, and passes over broken so
   await expect(elsewhere(host)).toBeVisible();
   await expect(host.getByTestId("player")).toHaveCount(0);
 
-  // The party moves on by one song, and closing the playing tab brings the music back.
+  // The party moves on by one song, and closing the playing tab brings the music back. (An end that
+  // comes before the song is heard playing is taken for the song before's, so wait for it to play.)
+  await expect.poll(async () => (await playing(secondTab)).state).toBe(1);
   await endSong(secondTab);
   await expectPlaying(secondTab, TWO);
   await secondTab.close();
