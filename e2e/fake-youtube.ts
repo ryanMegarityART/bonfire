@@ -17,6 +17,8 @@ declare global {
     fakePlayer?: FakePlayer;
     /** Set before the page loads to act like a browser that wants a press before it plays sound. */
     fakeAutoplayBlocked?: boolean;
+    /** Set to act like a browser that cannot play anything: every song fails as it loads. */
+    fakeFailAll?: boolean;
   }
 }
 
@@ -44,7 +46,8 @@ function installFakeApi() {
       setTimeout(() => {
         options.events.onReady({ data: 0 });
         if (!options.playerVars.autoplay) return;
-        if (window.fakeAutoplayBlocked)
+        if (window.fakeFailAll) this.fail(150);
+        else if (window.fakeAutoplayBlocked)
           options.events.onAutoplayBlocked({ data: 0 });
         else this.play(this.start);
       }, 50);
@@ -61,7 +64,8 @@ function installFakeApi() {
     loadVideoById(o: { videoId: string; startSeconds: number }) {
       this.videoId = o.videoId;
       this.start = o.startSeconds;
-      this.play(o.startSeconds);
+      if (window.fakeFailAll) setTimeout(() => this.fail(150), 10);
+      else this.play(o.startSeconds);
     }
     cueVideoById(o: { videoId: string; startSeconds: number }) {
       this.videoId = o.videoId;

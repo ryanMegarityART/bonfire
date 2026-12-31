@@ -8,7 +8,11 @@ const get = (path: string) =>
 
 describe("QR codes for the TV", () => {
   it("draws the join page and the link page of this site", async () => {
-    for (const path of ["/room/KTBMRW", "/link/482193"]) {
+    for (const path of [
+      "/room/KTBMRW",
+      "/link/482193",
+      "/link/482193?via=tv",
+    ]) {
       const response = await get(path);
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("image/svg+xml");

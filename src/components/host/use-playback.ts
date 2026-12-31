@@ -52,7 +52,17 @@ export function usePlayback(
       ),
       advance: async (itemId, reason) =>
         (await send({ type: "advance", itemId, reason })) === null,
-      setPaused: (paused) => void send({ type: "pause", paused }),
+      setPaused: (paused, reason) =>
+        void send({
+          type: "pause",
+          paused,
+          // A pause reported while the page is out of sight is the phone leaving it, not the host's choice.
+          ...(reason
+            ? { reason }
+            : paused && document.hidden
+              ? { reason: "away" as const }
+              : {}),
+        }),
       onStatus: setStatus,
     });
     controller.current = playback;

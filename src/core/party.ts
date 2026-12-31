@@ -34,6 +34,13 @@ export interface Member {
 /** Why a song stopped being the current one. */
 export type AdvanceReason = "ended" | "skipped" | "unplayable";
 
+/**
+ * Why the music is paused, when it was not the host's choice: "away" when the phone that plays left the
+ * page (it carries on when they come back), "failing" when the player could not play several songs in a
+ * row (the songs are kept until the host resumes). Absent or null: the host paused it.
+ */
+export type PauseReason = "away" | "failing";
+
 /** Something everyone should be told, e.g. that a song could not be played. */
 export interface Notice {
   /** The item it is about, which also tells one notice from the next. */
@@ -54,6 +61,8 @@ export interface Party {
   /** False until the host presses "Start the music"; until then every song waits and can be voted on. */
   started: boolean;
   paused: boolean;
+  /** Why it is paused, when the host did not choose it; absent or null otherwise. */
+  pauseReason?: PauseReason | null;
   current: QueueItem | null;
   /** Waiting songs in the order they were added; play order comes from `inPlayOrder`. */
   queue: QueueItem[];
@@ -99,7 +108,11 @@ export type PartyCommand =
   | { type: "add"; itemId: string; track: Track }
   | { type: "vote"; itemId: string; vote: Vote | 0 }
   | { type: "start" }
-  | { type: "pause"; paused: boolean }
+  /**
+   * Pauses (with `reason` when it is not the host's choice) or resumes. Resuming with a `reason` undoes only
+   * a pause made for that reason, so coming back to a page never un-pauses a pause the host chose.
+   */
+  | { type: "pause"; paused: boolean; reason?: PauseReason }
   /** `itemId` is the song the caller saw playing: if it has already moved on, nothing happens. */
   | { type: "advance"; itemId: string; reason: AdvanceReason }
   | { type: "remove"; itemId: string }
@@ -228,6 +241,15 @@ export function requireHostOrPlayer(party: Party, seatId: string | null): void {
   requireHost(party, seatId);
 }
 
+/**
+ * `party` with the music back in the host's browser, when `seatId` is the linked screen letting go of it;
+ * `party` itself otherwise, so a screen the music has already left changes nothing.
+ */
+export function withoutScreen(party: Party, seatId: string | null): Party {
+  if (seatId === null || party.screen?.id !== seatId) return party;
+  return { ...party, screen: null };
+}
+
 /** Throws when `memberId` may not add `track` right now; checked before the lookup and again on saving. */
 export function checkCanAdd(
   party: Party,
@@ -270,6 +292,7 @@ function settle(party: Party): Party {
     ...party,
     current: next,
     paused: false,
+    pauseReason: null,
     queue: party.queue.filter((item) => item.id !== next.id),
   };
 }
@@ -307,10 +330,14 @@ function apply(
     case "start":
       requireHost(party, memberId);
       return party.started ? party : { ...party, started: true };
-    case "pause":
+    case "pause": {
       requireHostOrPlayer(party, memberId);
       if (!party.current || party.paused === command.paused) return party;
-      return { ...party, paused: command.paused };
+      if (command.paused)
+        return { ...party, paused: true, pauseReason: command.reason ?? null };
+      if (command.reason && command.reason !== party.pauseReason) return party;
+      return { ...party, paused: false, pauseReason: null };
+    }
     case "advance": {
       requireHostOrPlayer(party, memberId);
       const { current } = party;
@@ -320,6 +347,7 @@ function apply(
         ...party,
         current: null,
         paused: false,
+        pauseReason: null,
         notice:
           command.reason === "unplayable"
             ? {
@@ -343,7 +371,14 @@ function apply(
       requireHost(party, memberId);
       const { screenId } = command;
       if ((party.screen?.id ?? null) === screenId) return party;
-      return { ...party, screen: screenId === null ? null : { id: screenId } };
+      if (screenId === null) return { ...party, screen: null };
+      // Paused only because the phone left the page (to open its camera, say): the TV carries on playing.
+      const away = party.paused && party.pauseReason === "away";
+      return {
+        ...party,
+        screen: { id: screenId },
+        ...(away ? { paused: false, pauseReason: null } : {}),
+      };
     }
     case "volume": {
       requireHost(party, memberId);
@@ -408,6 +443,8 @@ export interface PartyView {
   guestList: GuestSummary[] | null;
   started: boolean;
   paused: boolean;
+  /** Why it is paused when the host did not choose it, else null. */
+  pauseReason: PauseReason | null;
   current: Pick<QueueItemView, "id" | "track" | "addedBy" | "yours"> | null;
   /** In play order. */
   queue: QueueItemView[];
@@ -460,6 +497,7 @@ export function viewFor(
         : null,
     started: party.started,
     paused: party.paused,
+    pauseReason: (party.paused && party.pauseReason) || null,
     current: current && {
       id: current.id,
       track: current.track,

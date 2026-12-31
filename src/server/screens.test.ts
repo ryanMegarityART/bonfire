@@ -3,8 +3,14 @@ import { ProviderRegistry, seededRng } from "@/core";
 import { testTrack } from "@/core/testing";
 import { parseYouTubeLink } from "@/core/youtube-link";
 import { createCleanupHandler } from "./cleanup";
-import { ADDRESS_LIMITS, createHttpApi, type HttpApi } from "./http";
-import { createRoomService, PAIRING_TTL_MS } from "./service";
+import {
+  ADDRESS_LIMITS,
+  createHttpApi,
+  MEMBER_LIMITS,
+  SCREEN_LOST_HEADER,
+  type HttpApi,
+} from "./http";
+import { createRoomService, PAIRING_TTL_MS, SCREEN_LOST_MS } from "./service";
 import { MemoryStore } from "./store";
 import { MemoryUsageStore } from "./usage-store";
 
@@ -65,7 +71,12 @@ class Browser {
       this.jar.set(pair.slice(0, at), pair.slice(at + 1));
     }
     const body = response.status === 204 ? null : await response.json();
-    return { status: response.status, body, set };
+    return {
+      status: response.status,
+      body,
+      set,
+      lost: response.headers.get(SCREEN_LOST_HEADER),
+    };
   }
   cookieNames = () => [...this.jar.keys()];
   async create() {
@@ -79,6 +90,8 @@ class Browser {
   };
   view = async (code = this.code) =>
     this.read(await api.view(this.request(), code));
+  poll = async (since: number, code = this.code) =>
+    this.read(await api.view(this.request(undefined, `?since=${since}`), code));
   command = async (command: unknown) =>
     this.read(await api.command(this.request(command), this.code));
   add = async (id: string) =>
@@ -204,16 +217,146 @@ describe("linking a TV", () => {
       isPlayer: true,
       onScreen: false,
     });
-    for (let i = 1; i < ADDRESS_LIMITS.link.limit; i++)
+    for (let i = 1; i < MEMBER_LIMITS.link.limit; i++)
       expect((await other.link("000000")).status).toBe(404);
     expect((await other.link("000000")).status).toBe(429);
-    expect((await other.link("12345")).status).toBe(429);
+    // Tries are counted by host seat: the first host, on the same Wi-Fi, can still link.
+    const next = new Browser();
+    expect((await host.link((await next.pair()).body.code)).status).toBe(200);
+  });
+
+  it("does not let a guest use up the host's tries", async () => {
+    const { host, guest, screenCode } = await setUp();
+    for (let i = 0; i < MEMBER_LIMITS.link.limit + 5; i++)
+      expect((await guest.link("000000")).status).toBe(403);
+    expect((await host.link(screenCode)).status).toBe(200);
+  });
+
+  it("uses up the code only when the party has moved", async () => {
+    const { host, tv, screenCode } = await setUp();
+    const save = store.save.bind(store);
+    store.save = async () => null;
+    try {
+      expect((await host.link(screenCode)).status).toBe(503);
+    } finally {
+      store.save = save;
+    }
+    expect((await tv.pairing()).body.state).toBe("waiting");
+    expect((await host.link(screenCode)).status).toBe(200);
+  });
+
+  it("moves the party back when someone else used the code at the same moment", async () => {
+    const { host, tv, screenCode } = await setUp();
+    const link = store.linkPairing.bind(store);
+    store.linkPairing = async (...args) => {
+      await link(screenCode, "OTHERS", args[2], args[3]);
+      return link(...args);
+    };
+    expect((await host.link(screenCode)).body.error.code).toBe("no-screen");
+    expect((await host.view()).body).toMatchObject({
+      isPlayer: true,
+      onScreen: false,
+    });
+    expect((await tv.pairing()).body).toEqual({
+      state: "linked",
+      room: "OTHERS",
+    });
   });
 
   it("refuses codes that are not six digits", async () => {
     const { host } = await setUp();
     expect((await host.link("12345")).body.error.code).toBe("bad-screen-code");
     expect((await host.link("abcdef")).status).toBe(400);
+  });
+});
+
+describe("a TV that lets go", () => {
+  it("gives the music back to the host when the TV shows a new code", async () => {
+    const { host, tv, screenCode } = await setUp();
+    await host.link(screenCode);
+    await collect(tv);
+    expect((await tv.player({ type: "release" })).status).toBe(204);
+    expect((await host.view()).body).toMatchObject({
+      isPlayer: true,
+      onScreen: false,
+    });
+    expect((await tv.view()).body.isPlayer).toBe(false);
+  });
+
+  it("changes nothing when a TV the music has left lets go", async () => {
+    const { host, tv, screenCode } = await setUp();
+    await host.link(screenCode);
+    await collect(tv);
+    const second = new Browser();
+    await host.link((await second.pair()).body.code);
+    await collect(second);
+    expect((await tv.player({ type: "release" })).status).toBe(204);
+    expect((await second.view()).body.isPlayer).toBe(true);
+    expect(
+      (await new Browser().player({ type: "release" }, host.code)).status,
+    ).toBe(403);
+  });
+});
+
+describe("a TV that goes quiet", () => {
+  it("tells the host and guests after half a minute without a word, and again when it is back", async () => {
+    const { host, guest, tv, screenCode } = await setUp();
+    await host.link(screenCode);
+    await collect(tv);
+    const { version } = (await host.view()).body;
+    expect((await host.view()).body.screenLost).toBe(false);
+    expect((await host.poll(version)).lost).toBe("0");
+
+    // It keeps asking, so it is there.
+    for (let i = 0; i < 4; i++) {
+      clock += 10_000;
+      await tv.view();
+    }
+    expect((await guest.poll(version)).lost).toBe("0");
+
+    clock += SCREEN_LOST_MS + 1;
+    const polled = await host.poll(version);
+    expect(polled.status).toBe(204);
+    expect(polled.lost).toBe("1");
+    expect((await guest.view()).body.screenLost).toBe(true);
+    expect((await host.view()).body.screenLost).toBe(true);
+
+    // Back on the Wi-Fi: its next poll clears it.
+    await tv.view();
+    expect((await guest.poll(version)).lost).toBe("0");
+
+    // Played back on the phone, there is no TV to lose.
+    clock += SCREEN_LOST_MS + 1;
+    const back = (await host.command({ type: "play-here" })).body;
+    expect(back.screenLost).toBe(false);
+    expect((await host.poll(back.version)).lost).toBe("0");
+  });
+
+  it("counts a paused TV's polls too", async () => {
+    const { host, tv, screenCode } = await setUp();
+    await host.link(screenCode);
+    await collect(tv);
+    await tv.player({ type: "pause", paused: true });
+    for (let i = 0; i < 6; i++) {
+      clock += 10_000;
+      await tv.view();
+    }
+    expect((await host.view()).body.screenLost).toBe(false);
+  });
+});
+
+describe("a guesser on the party's Wi-Fi", () => {
+  it("cannot shut out the TV", async () => {
+    const { host } = await setUp();
+    const tv = new Browser("198.51.100.7");
+    const pairCode = (await tv.pair()).body.code;
+    await host.link(pairCode);
+    await collect(tv);
+    const guesser = new Browser("198.51.100.7");
+    for (let i = 0; i < ADDRESS_LIMITS.miss.limit + 1; i++)
+      await guesser.view("ZZZZZZ");
+    expect((await guesser.view("ZZZZZZ")).status).toBe(429);
+    expect((await tv.view()).status).toBe(200);
   });
 });
 
@@ -302,6 +445,21 @@ describe("carrying on from the same place", () => {
     await tv.player({ type: "pause", paused: true });
     clock += 60_000;
     expect((await tv.view()).body.position.seconds).toBe(80);
+  });
+
+  it("does not count paused time as played, after the music resumes", async () => {
+    const { host } = await setUp();
+    const current = (await host.view()).body.current.id;
+    await host.player({ type: "position", itemId: current, seconds: 30 });
+    clock += 5_000;
+    await host.command({ type: "pause", paused: true });
+    clock += 10 * 60_000;
+    await host.command({ type: "pause", paused: false });
+    clock += 2_000;
+    expect((await host.view()).body.position).toEqual({
+      itemId: current,
+      seconds: 37,
+    });
   });
 
   it("forgets a position that belongs to a song that has gone", async () => {

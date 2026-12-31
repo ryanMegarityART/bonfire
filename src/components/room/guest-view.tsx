@@ -39,7 +39,11 @@ export function GuestView({
         </p>
       </header>
 
-      <Notices notice={view.notice} offline={offline} />
+      <Notices
+        notice={view.notice}
+        offline={offline}
+        screenLost={view.onScreen && view.screenLost === true}
+      />
       <NowPlaying view={view} />
       <AddSong add={add} search={view.canSearch ? search : null} />
 

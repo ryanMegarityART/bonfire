@@ -1,4 +1,4 @@
-import type { AdvanceReason, PartyView } from "@/core";
+import type { AdvanceReason, PartyView, PauseReason } from "@/core";
 import type { Player, PlayerEvents, PlayerFactory } from "./player";
 import type { PositionMemory } from "./position";
 
@@ -12,6 +12,8 @@ export type PlaybackStatus =
   | { kind: "needs-tap" }
   /** The current song will not play; moving on by itself. */
   | { kind: "unplayable" }
+  /** Several songs in a row would not play here: paused, songs kept, until the host resumes. */
+  | { kind: "failing" }
   | { kind: "broken"; message: string };
 
 /** The part of the party the player follows. */
@@ -27,8 +29,11 @@ export interface PlaybackDeps {
   positions: PositionMemory;
   /** Asks the server to move on from `itemId`; false when the request failed and should be repeated. */
   advance(itemId: string, reason: AdvanceReason): Promise<boolean>;
-  /** Tells the server the host paused or resumed with the player's own buttons. */
-  setPaused(paused: boolean): void;
+  /**
+   * Tells the server the host paused or resumed with the player's own buttons, or (with `reason`
+   * "failing") that this player stopped because songs keep failing.
+   */
+  setPaused(paused: boolean, reason?: PauseReason): void;
   onStatus(status: PlaybackStatus): void;
 }
 
@@ -37,10 +42,10 @@ export const NEEDS_TAP_AFTER_MS = 7_000;
 /** Long enough to read why a song is being passed over. */
 export const UNPLAYABLE_PAUSE_MS = 4_000;
 /**
- * From the third song in a row that fails, the fault is probably here (network, browser) and not in the
- * songs, so slow right down instead of burning through everyone's queue.
+ * At this many songs in a row that fail, the fault is probably here (network, an old TV browser) and not in
+ * the songs: pause and keep the rest of the queue, instead of burning through everyone's songs.
  */
-export const FAILING_PAUSE_MS = 30_000;
+export const FAILURES_BEFORE_PAUSE = 3;
 /** YouTube reports a pause when seeking and just before a song ends; only a lasting one counts. */
 export const PAUSE_SETTLE_MS = 1_000;
 const SAVE_POSITION_EVERY_MS = 3_000;
@@ -61,6 +66,8 @@ export class PlaybackController {
   private loadedAt = 0;
   private finishing = false;
   private failuresInARow = 0;
+  /** Paused because songs kept failing: resuming loads the song again rather than playing a dead one. */
+  private stoppedFailing = false;
   private destroyed = false;
   private tapTimer: ReturnType<typeof setTimeout> | undefined;
   private pauseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,7 +93,11 @@ export class PlaybackController {
     else if (view.current && view.paused !== this.paused) {
       this.paused = view.paused;
       if (view.paused) this.player.pause();
-      else this.resume();
+      else if (this.stoppedFailing) {
+        // The host resumed: try this song again, and stop again at its next failure.
+        this.failuresInARow = FAILURES_BEFORE_PAUSE - 1;
+        this.change(view);
+      } else this.resume();
     }
   }
 
@@ -115,6 +126,7 @@ export class PlaybackController {
   private change(view: PlaybackView): void {
     this.clearTimers();
     this.finishing = false;
+    this.stoppedFailing = false;
     this.heard = false;
     this.paused = view.paused;
     this.item = view.current?.id ?? null;
@@ -164,13 +176,12 @@ export class PlaybackController {
         this.finish("ended", 0);
       }),
       unplayable: about(() => {
-        if (this.finishing) return;
+        if (this.finishing || this.stoppedFailing) return;
         this.failuresInARow++;
+        if (this.failuresInARow >= FAILURES_BEFORE_PAUSE)
+          return this.stopFailing();
         this.deps.onStatus({ kind: "unplayable" });
-        this.finish(
-          "unplayable",
-          this.failuresInARow < 3 ? UNPLAYABLE_PAUSE_MS : FAILING_PAUSE_MS,
-        );
+        this.finish("unplayable", UNPLAYABLE_PAUSE_MS);
       }),
       blocked: about(() => {
         clearTimeout(this.tapTimer);
@@ -200,6 +211,18 @@ export class PlaybackController {
       retry = Math.min(retry * 2, 10_000);
     };
     this.moveOnTimer = setTimeout(report, delay);
+  }
+
+  /** Stops on the current song, which stays current, and has the party paused until the host resumes. */
+  private stopFailing(): void {
+    this.stoppedFailing = true;
+    clearTimeout(this.tapTimer);
+    clearTimeout(this.pauseTimer);
+    this.deps.onStatus({ kind: "failing" });
+    if (!this.paused) {
+      this.paused = true;
+      this.deps.setPaused(true, "failing");
+    }
   }
 
   private watchForSilence(): void {

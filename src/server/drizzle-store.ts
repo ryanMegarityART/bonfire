@@ -14,7 +14,13 @@ import {
 import type { Party } from "@/core";
 import type { Database } from "./db/client";
 import { pairings, rooms, seats } from "./db/schema";
-import type { Pairing, PartyStore, PlayPosition, StoredParty } from "./store";
+import type {
+  Pairing,
+  PartyPulse,
+  PartyStore,
+  PlayPosition,
+  StoredParty,
+} from "./store";
 
 /** Postgres-backed PartyStore (tables bonfire.rooms and bonfire.seats). */
 export class DrizzleStore implements PartyStore {
@@ -27,18 +33,29 @@ export class DrizzleStore implements PartyStore {
         version: rooms.version,
         updatedAt: rooms.updatedAt,
         position: rooms.position,
+        screenHeardAt: seats.seenAt,
       })
       .from(rooms)
+      .leftJoin(seats, this.screenSeat())
       .where(eq(rooms.code, code));
     return row ?? null;
   }
 
-  async version(code: string, since: Date): Promise<number | null> {
+  async pulse(code: string, since: Date): Promise<PartyPulse | null> {
     const [row] = await this.db
-      .select({ version: rooms.version })
+      .select({ version: rooms.version, screenHeardAt: seats.seenAt })
       .from(rooms)
+      .leftJoin(seats, this.screenSeat())
       .where(and(eq(rooms.code, code), gte(rooms.updatedAt, since)));
-    return row?.version ?? null;
+    return row ?? null;
+  }
+
+  /** The seats row of the party's linked screen, which it shares with the members' rows. */
+  private screenSeat() {
+    return and(
+      eq(seats.code, rooms.code),
+      eq(seats.memberId, sql`${rooms.data}->'screen'->>'id'`),
+    );
   }
 
   async create(party: Party): Promise<boolean> {
@@ -128,6 +145,16 @@ export class DrizzleStore implements PartyStore {
       on conflict (code, member_id) do update set seen_at = excluded.seen_at`);
   }
 
+  async markScreenSeen(code: string, screenId: string, at: Date) {
+    // Selected from rooms, so only the screen that plays the party now is recorded.
+    await this.db.execute(sql`
+      insert into ${seats} (code, member_id, seen_at)
+      select ${rooms.code}, ${screenId}, ${at.toISOString()}::timestamptz
+      from ${rooms}
+      where ${rooms.code} = ${code} and ${rooms.data}->'screen'->>'id' = ${screenId}
+      on conflict (code, member_id) do update set seen_at = excluded.seen_at`);
+  }
+
   async lastSeen(code: string): Promise<Map<string, Date>> {
     const rows = await this.db
       .select({ memberId: seats.memberId, seenAt: seats.seenAt })
@@ -165,6 +192,20 @@ export class DrizzleStore implements PartyStore {
       .from(pairings)
       .where(eq(pairings.screenId, screenId));
     return row ?? null;
+  }
+
+  async waitingPairing(code: string, now: Date): Promise<string | null> {
+    const [row] = await this.db
+      .select({ screenId: pairings.screenId })
+      .from(pairings)
+      .where(
+        and(
+          eq(pairings.code, code),
+          isNull(pairings.room),
+          gt(pairings.expiresAt, now),
+        ),
+      );
+    return row?.screenId ?? null;
   }
 
   async linkPairing(

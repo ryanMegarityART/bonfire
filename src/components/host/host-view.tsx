@@ -84,9 +84,21 @@ export function HostView({
 
       <div className="grid grid-cols-1 content-start gap-5">
         <Notices notice={view.notice} offline={offline} />
+        {view.pauseReason === "failing" ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-danger/60 bg-surface-raised px-4 py-3 text-lg"
+          >
+            {view.onScreen ? "The TV" : "This browser"} couldn&rsquo;t play the
+            last few songs, so the music is paused. Every song is still in the
+            queue. Press Resume to try again
+            {view.onScreen ? ", or play it on this phone instead." : "."}
+          </p>
+        ) : null}
         {view.onScreen ? (
           <OnTheTv
             started={view.started}
+            lost={view.screenLost === true}
             waiting={view.queue.length}
             isPhone={isPhone}
             onStart={onStart}
@@ -236,12 +248,15 @@ function StartPanel({
 /** In the player's place while a TV plays the music: this browser is the remote. */
 function OnTheTv({
   started,
+  lost,
   waiting,
   isPhone,
   onStart,
   onPlayHere,
 }: {
   started: boolean;
+  /** The TV has not been heard from for a while. */
+  lost: boolean;
   waiting: number;
   isPhone: boolean;
   onStart: () => Promise<string | null>;
@@ -264,17 +279,22 @@ function OnTheTv({
     >
       <TvIcon aria-hidden className="size-10 text-secondary" />
       <h2 id="on-tv-title" className="text-3xl font-bold 2xl:text-5xl">
-        Playing on the TV
+        {lost ? "The TV isn’t answering" : "Playing on the TV"}
       </h2>
-      <p className="max-w-[44ch] text-lg text-muted-foreground 2xl:text-2xl">
-        {started
-          ? "This is the remote. The TV shows the code for guests to join."
-          : waiting
-            ? `The TV is ready. ${waiting === 1 ? "1 song is" : `${waiting} songs are`} waiting; the top one plays first.`
-            : "The TV is ready and shows the code for guests to join."}
+      <p
+        role={lost ? "alert" : undefined}
+        className="max-w-[44ch] text-lg text-muted-foreground 2xl:text-2xl"
+      >
+        {lost
+          ? "It may be switched off, asleep or off the Wi-Fi. Play the music here so the party carries on, or check the TV."
+          : started
+            ? "This is the remote. The TV shows the code for guests to join."
+            : waiting
+              ? `The TV is ready. ${waiting === 1 ? "1 song is" : `${waiting} songs are`} waiting; the top one plays first.`
+              : "The TV is ready and shows the code for guests to join."}
       </p>
       <div className="flex flex-wrap gap-3">
-        {started ? null : (
+        {started || lost ? null : (
           <Button
             variant="primary"
             size="lg"
@@ -287,6 +307,7 @@ function OnTheTv({
         )}
         <Button
           size="lg"
+          variant={lost ? "primary" : undefined}
           pending={pending === "back"}
           onClick={() => run("back", onPlayHere)}
         >

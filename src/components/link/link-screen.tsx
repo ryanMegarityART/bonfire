@@ -25,10 +25,19 @@ const message = (e: unknown) =>
 
 /**
  * /link/:code on the phone that scanned a TV. The host's phone confirms, naming the party, and the TV plays
- * it; a phone with no party starts one there. A guest's phone cannot move the party: the server would
- * refuse it anyway, and this says so before anyone tries.
+ * it; a phone with no party starts one there. A guest's phone cannot move the party, nor start its own on
+ * that TV: it is sent back to its party to add songs. The link may have come from anyone, so the page
+ * names the TV's code, and unless the TV's own QR code brought the phone here (`fromTv`), "Not now" is the
+ * easy choice.
  */
-export function LinkScreen({ screenCode: raw }: { screenCode: string }) {
+export function LinkScreen({
+  screenCode: raw,
+  fromTv = false,
+}: {
+  screenCode: string;
+  /** Arrived by scanning the TV's QR code, rather than by a link someone sent. */
+  fromTv?: boolean;
+}) {
   const router = useRouter();
   const screenCode = screenCodeIn(raw);
   const [situation, setSituation] = useState<Situation>({ kind: "checking" });
@@ -91,6 +100,15 @@ export function LinkScreen({ screenCode: raw }: { screenCode: string }) {
     });
 
   const spaced = screenCode ? spacedScreenCode(screenCode) : raw;
+  /** The TV's own code, which a stranger's link cannot fake on the screen in front of you. */
+  const onlyIf = (
+    <p className="text-lg">
+      Only do this if the TV in front of you shows{" "}
+      <span className="font-bold whitespace-nowrap">{spaced}</span>.
+    </p>
+  );
+  const goVariant = fromTv ? "primary" : "outline";
+  const notNowVariant = fromTv ? "outline" : "primary";
 
   return (
     <main className="safe-x safe-top safe-bottom mx-auto grid min-h-dvh w-full max-w-md content-center justify-items-start gap-5">
@@ -112,14 +130,12 @@ export function LinkScreen({ screenCode: raw }: { screenCode: string }) {
             Play party {situation.code} on the TV?
           </h1>
           <p className="text-lg text-muted-foreground">
-            The screen showing{" "}
-            <span className="font-bold whitespace-nowrap text-foreground">
-              {spaced}
-            </span>{" "}
-            plays the music from where it is now. This phone stays the remote.
+            The TV plays the music from where it is now. This phone stays the
+            remote.
           </p>
+          {onlyIf}
           <Button
-            variant="primary"
+            variant={goVariant}
             size="lg"
             className="w-full"
             pending={pending}
@@ -129,42 +145,64 @@ export function LinkScreen({ screenCode: raw }: { screenCode: string }) {
           </Button>
           <Link
             href={`/host/${situation.code}`}
-            className={buttonVariants({ size: "lg", className: "w-full" })}
+            className={buttonVariants({
+              variant: notNowVariant,
+              size: "lg",
+              className: "w-full",
+            })}
           >
             Not now
           </Link>
         </>
-      ) : (
+      ) : situation.kind === "guest" ? (
         <>
           <h1 className="text-3xl font-bold">
-            {situation.kind === "guest"
-              ? "Only the host can choose the TV"
-              : "Start a party on this TV?"}
+            Only the host can choose the TV
           </h1>
           <p className="text-lg text-muted-foreground">
-            {situation.kind === "guest"
-              ? `You're a guest at party ${situation.code}. Ask the host to scan the TV with the phone that started the party.`
-              : `This phone hosts no party yet. Start one, and the screen showing ${spaced} plays its music while this phone is the remote.`}
+            You&rsquo;re a guest at party {situation.code}. Go back to it to add
+            songs and vote. To play it on this TV, the host scans the TV with
+            the phone that started the party.
           </p>
-          {situation.kind === "guest" ? (
-            <Link
-              href={`/room/${situation.code}`}
-              className={buttonVariants({ size: "lg", className: "w-full" })}
-            >
-              Back to party {situation.code}
-            </Link>
-          ) : null}
+          <Link
+            href={`/room/${situation.code}`}
+            className={buttonVariants({
+              variant: "primary",
+              size: "lg",
+              className: "w-full",
+            })}
+          >
+            Add songs to party {situation.code}
+          </Link>
+        </>
+      ) : (
+        <>
+          <h1 className="text-3xl font-bold">Start a party on this TV?</h1>
+          <p className="text-lg text-muted-foreground">
+            This phone hosts no party yet. Start one, and the TV plays its music
+            while this phone is the remote. Here for someone else&rsquo;s party?
+            Scan the party code on their screen instead.
+          </p>
+          {onlyIf}
           <Button
-            variant={situation.kind === "guest" ? "outline" : "primary"}
+            variant={goVariant}
             size="lg"
             className="w-full"
             pending={pending}
             onClick={startHere}
           >
-            {situation.kind === "guest"
-              ? "Start my own party instead"
-              : "Start a party"}
+            Start a party
           </Button>
+          <Link
+            href="/"
+            className={buttonVariants({
+              variant: notNowVariant,
+              size: "lg",
+              className: "w-full",
+            })}
+          >
+            Not now
+          </Link>
         </>
       )}
       <FormError message={error} />

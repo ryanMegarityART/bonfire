@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  FAILING_PAUSE_MS,
+  FAILURES_BEFORE_PAUSE,
   NEEDS_TAP_AFTER_MS,
   PAUSE_SETTLE_MS,
   PlaybackController,
@@ -116,8 +116,8 @@ describe("PlaybackController", () => {
     expect(deps.advance).toHaveBeenCalledExactlyOnceWith("a", "unplayable");
   });
 
-  it("slows down when songs keep failing, instead of burning the queue", async () => {
-    const { controller, deps, events } = setup();
+  it("pauses and keeps the songs when they keep failing, instead of burning the queue", async () => {
+    const { controller, deps, events, statuses, player } = setup();
     for (const id of ["a", "b"]) {
       controller.sync(song(id));
       events.unplayable();
@@ -125,10 +125,37 @@ describe("PlaybackController", () => {
     }
     controller.sync(song("c"));
     events.unplayable();
-    await vi.advanceTimersByTimeAsync(UNPLAYABLE_PAUSE_MS);
+    events.unplayable();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(FAILURES_BEFORE_PAUSE).toBe(3);
     expect(deps.advance).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(FAILING_PAUSE_MS);
-    expect(deps.advance).toHaveBeenCalledTimes(3);
+    expect(statuses.at(-1)).toBe("failing");
+    expect(deps.setPaused).toHaveBeenCalledExactlyOnceWith(true, "failing");
+
+    // The server pauses the party; the host resumes: the song is tried again.
+    controller.sync(song("c", true));
+    controller.sync(song("c"));
+    expect(player.load).toHaveBeenLastCalledWith("track-c", 0, true);
+    expect(player.load).toHaveBeenCalledTimes(4);
+    // Failing again stops again, still without skipping it.
+    events.unplayable();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(deps.advance).toHaveBeenCalledTimes(2);
+    expect(deps.setPaused).toHaveBeenLastCalledWith(true, "failing");
+  });
+
+  it("counts failures in a row only: a song that plays starts the count again", async () => {
+    const { controller, deps, events } = setup();
+    for (const id of ["a", "b", "c", "d"]) {
+      controller.sync(song(id));
+      if (id === "c") {
+        events.playing();
+        events.ended();
+      } else events.unplayable();
+      await vi.advanceTimersByTimeAsync(UNPLAYABLE_PAUSE_MS);
+    }
+    expect(deps.advance).toHaveBeenCalledTimes(4);
+    expect(deps.setPaused).not.toHaveBeenCalled();
   });
 
   it("offers a tap when no sound comes, and never skips because of it", async () => {
