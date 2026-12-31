@@ -17,6 +17,8 @@ declare global {
     fakePlayer?: FakePlayer;
     /** Set before the page loads to act like a browser that wants a press before it plays sound. */
     fakeAutoplayBlocked?: boolean;
+    /** Set before the page loads to draw something for each video in place of the player's text. */
+    fakePlayerPaint?: (element: HTMLElement, videoId: string | null) => void;
   }
 }
 
@@ -29,6 +31,7 @@ function installFakeApi() {
     state = -1;
     volume = 100;
     private time = 0;
+    private element: HTMLElement;
     constructor(
       element: HTMLElement,
       private options: {
@@ -39,7 +42,8 @@ function installFakeApi() {
     ) {
       this.videoId = options.videoId;
       this.start = options.playerVars.start;
-      element.textContent = "fake YouTube player";
+      this.element = element;
+      this.paint();
       window.fakePlayer = this;
       setTimeout(() => {
         options.events.onReady({ data: 0 });
@@ -48,6 +52,11 @@ function installFakeApi() {
           options.events.onAutoplayBlocked({ data: 0 });
         else this.play(this.start);
       }, 50);
+    }
+    private paint() {
+      if (window.fakePlayerPaint)
+        window.fakePlayerPaint(this.element, this.videoId);
+      else this.element.textContent = "fake YouTube player";
     }
     private set(state: number) {
       this.state = state;
@@ -61,11 +70,13 @@ function installFakeApi() {
     loadVideoById(o: { videoId: string; startSeconds: number }) {
       this.videoId = o.videoId;
       this.start = o.startSeconds;
+      this.paint();
       this.play(o.startSeconds);
     }
     cueVideoById(o: { videoId: string; startSeconds: number }) {
       this.videoId = o.videoId;
       this.start = o.startSeconds;
+      this.paint();
       this.set(5);
     }
     playVideo() {
@@ -78,6 +89,7 @@ function installFakeApi() {
     }
     stopVideo() {
       this.videoId = null;
+      this.paint();
       this.set(-1);
     }
     setVolume(volume: number) {

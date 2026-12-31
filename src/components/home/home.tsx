@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { HowItWorksButton } from "@/components/how-it-works/how-it-works";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { FormError, TextField } from "@/components/ui/text-field";
 import { roomApi, RoomApiError } from "@/lib/api";
@@ -64,6 +65,7 @@ export function Home() {
           One screen plays the music. Everyone picks what&rsquo;s next from
           their own phone.
         </p>
+        <HowItWorksButton className="-ml-5 max-lg:ml-0" />
       </div>
 
       <div className="grid gap-8">

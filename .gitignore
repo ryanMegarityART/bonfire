@@ -44,3 +44,7 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 /.next-e2e/
+
+# how-to video (npm run video)
+/video-out/
+__pycache__/

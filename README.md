@@ -55,6 +55,7 @@ factory preview up    # on this worktree's branch database
 npm run check         # lint, format, types, unit tests
 npm run test:e2e      # a host, two guests and a TV in real browsers, with YouTube faked
 npm run build:tv      # after changing anything the TV page's script imports (a test checks it)
+npm run video         # the how-to video, from the real app (needs ffmpeg; docs/video.md)
 ```
 
 ## Environment
