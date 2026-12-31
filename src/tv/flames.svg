@@ -1,0 +1,17 @@
+<!-- The three flame shapes of public/tv/flames.webp, side by side, in the logo flame's colours. The TV page loads the
+     WebP, half this size, so a TV never runs the blur itself. After a change, open this file in a browser, draw
+     it on a 384x192 canvas and save that as WebP (quality 0.8). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="384" viewBox="0 0 768 384">
+  <defs>
+    <linearGradient id="fire" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="384">
+      <stop offset="0" stop-color="#ffa14d" stop-opacity=".35"/><stop offset=".3" stop-color="#f08a45"/>
+      <stop offset=".6" stop-color="#e35f58" stop-opacity=".9"/><stop offset="1" stop-color="#d13f78" stop-opacity=".55"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-20%" width="160%" height="140%"><feGaussianBlur stdDeviation="9 7"/></filter>
+  </defs>
+  <g filter="url(#soft)" fill="url(#fire)">
+    <path d="M150 30C160 110 96 150 76 220C62 280 44 330 30 400L226 400C214 330 210 290 196 240C184 200 166 170 172 120C174 90 164 60 150 30Z"/>
+    <path transform="translate(256 0)" d="M96 74C120 120 168 148 184 214C196 280 210 340 230 400L26 400C40 350 44 300 56 262C64 232 74 214 72 184C86 194 92 206 96 220C112 170 88 124 96 74Z"/>
+    <path transform="translate(512 0)" d="M140 24C98 96 146 140 122 200C96 260 56 310 34 400L222 400C206 340 200 310 196 268C190 220 200 190 184 146C172 110 142 84 140 24Z"/>
+  </g>
+</svg>

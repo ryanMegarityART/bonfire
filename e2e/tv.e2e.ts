@@ -102,6 +102,13 @@ test("a phone host moves the music to a TV, uses the phone as the remote, and ta
   await expect(tv.getByRole("heading", { name: `Song ${ONE}` })).toBeVisible();
   await expect(tv.locator("#join-code")).toHaveText(party);
   await expect(tv.getByRole("img", { name: /QR code to join/ })).toBeVisible();
+  // Songs added by link have their artist, playing and waiting; pictures are refused here, so notes show.
+  await expect(tv.locator("#now-by")).toHaveText("Test Artist, added by Ada");
+  const waiting = tv.locator("#queue li");
+  await expect(waiting).toHaveCount(2);
+  await expect(waiting.first()).toContainText("Test Artist, added by Ben");
+  await expect(waiting.locator(".cover")).toHaveCount(2);
+  await expect(waiting.locator("img")).toHaveCount(0);
 
   // This TV wants one press for sound: one clear button, already focused, and OK starts it.
   const ok = tv.getByRole("button", { name: "Press OK to start the sound" });
@@ -110,11 +117,18 @@ test("a phone host moves the music to a TV, uses the phone as the remote, and ta
   await tv.keyboard.press("Enter");
   await expect.poll(async () => (await playing(tv)).state).toBe(1);
   await expect(ok).toBeHidden();
+  // The fire burns under the song, clear of the player.
+  await expect(tv.locator("#fire")).toHaveClass(/burning/);
+  await expect(tv.locator("#fire-stage")).toHaveClass(/lit/);
+  const fire = (await tv.locator("#fire").boundingBox())!;
+  const player = (await tv.locator("#player").boundingBox())!;
+  expect(fire.y).toBeGreaterThan(player.y + player.height);
 
   // Pause, volume and skip from the phone reach the TV, and the guests see them.
   await phone.getByRole("button", { name: "Pause" }).click();
   await expect.poll(async () => (await playing(tv)).state).toBe(2);
   await expect(ada.getByRole("heading", { name: "Paused" })).toBeVisible();
+  await expect(tv.locator("#fire")).not.toHaveClass(/burning/);
   await phone.getByRole("button", { name: "Resume" }).click();
   await expect.poll(async () => (await playing(tv)).state).toBe(1);
   await phone.getByRole("button", { name: "Quieter" }).click();

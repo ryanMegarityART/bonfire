@@ -11,7 +11,9 @@ import { sharedPositions, storedPositions } from "@/player/position";
 import { loadYouTubeApi, youTubePlayerIn } from "@/player/youtube-player";
 import type { RoomView } from "@/server/service";
 import { tvApi, TvApiError } from "./api";
+import { tendFire, type Fire } from "./fire";
 import { guests, isOk, nextFocus, spacedScreenCode, spelled } from "./format";
+import { queueList } from "./queue-list";
 
 /** The party this TV plays, so a reload carries on. */
 const PARTY_KEY = "bonfire:tv-party";
@@ -82,6 +84,10 @@ function showPairCode(code: string): void {
   setText("pair-status", "Waiting for the host’s phone…");
 }
 
+/** Set by `start`, once the page is there. */
+let drawQueue: ReturnType<typeof queueList>;
+let fire: Fire;
+
 /** Shows party `code` as `view` has it: what plays, the way in for guests, and what is next. */
 function renderParty(code: string, view: RoomView): void {
   show($("pair"), false);
@@ -113,21 +119,8 @@ function renderParty(code: string, view: RoomView): void {
         ? "Scan the code to add a song. It plays straight away."
         : "Scan the code to add songs. The host starts the music from their phone.",
   );
-  const list = $("queue");
   const items = view.queue.slice(0, SHOWN_IN_QUEUE);
-  while (list.firstChild) list.removeChild(list.firstChild);
-  for (const item of items) {
-    const li = document.createElement("li");
-    const title = document.createElement("span");
-    title.className = "song";
-    title.textContent = item.track.title;
-    const by = document.createElement("span");
-    by.className = "by";
-    by.textContent = `added by ${item.addedBy}`;
-    li.appendChild(title);
-    li.appendChild(by);
-    list.appendChild(li);
-  }
+  drawQueue(items);
   const more = view.queue.length - items.length;
   setText(
     "queue-more",
@@ -137,6 +130,8 @@ function renderParty(code: string, view: RoomView): void {
         ? `and ${more} more`
         : "",
   );
+  fire.tend(current && !view.paused ? current.id : null);
+  fire.fit();
 }
 
 /**
@@ -295,6 +290,7 @@ function party(code: string): void {
             if (!playback) startPlayer();
             if (playback) playback.sync(view);
           }
+          fire.fit();
           timer = setTimeout(poll, VIEW_POLL_MS);
         },
         (error: unknown) => {
@@ -308,6 +304,7 @@ function party(code: string): void {
               "That party is over. To play another, scan this code with the host's phone.",
             );
           setText("connection", "Connection lost. Trying again…");
+          fire.fit();
           timer = setTimeout(poll, RETRY_MS);
         },
       );
@@ -351,6 +348,7 @@ function party(code: string): void {
       if (playback) playback.destroy();
       playback = null;
       resumeHandler = null;
+      fire.tend(null);
       status({ kind: "idle" });
     };
   });
@@ -377,6 +375,7 @@ function status(next: PlaybackStatus): void {
             ? next.message
             : "",
   );
+  fire.fit();
 }
 
 let wakeLock: { release(): Promise<void> } | null = null;
@@ -464,6 +463,9 @@ function showFixture(fixture: TvFixture): void {
 
 /** Starts the page. */
 export function start(): void {
+  drawQueue = queueList($("queue"));
+  fire = tendFire([$("now")], [$("queue"), $("queue-more"), $("connection")]);
+  window.addEventListener("resize", fire.fit);
   document.addEventListener("keydown", onKey);
   document.addEventListener("visibilitychange", keepAwake);
   $("tap-button").addEventListener("click", () => {

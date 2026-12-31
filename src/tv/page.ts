@@ -1,5 +1,10 @@
 import type { TvFixture } from "./client";
+import { FIRE_CSS, FIRE_HTML } from "./fire-markup";
 import { TV_SCRIPT } from "./script.generated";
+
+/** Lucide's music note, as the phones show for a song without a picture. */
+const NOTE =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b8b3b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='18' r='4'/%3E%3Cpath d='M12 18V2l7 4'/%3E%3C/svg%3E\")";
 
 /*
  * The TV page's HTML and CSS, served whole by the /tv route: no React, no Tailwind and no web fonts, so it
@@ -71,6 +76,7 @@ img{display:block}
   border:1px solid #3b3838;border-radius:.6rem;padding:.5rem 1rem;cursor:pointer;margin-top:1rem;
   -webkit-align-self:flex-start;align-self:flex-start}
 .status{font-size:1.2rem;color:#ff9b9b;margin-top:.8rem}
+.status:empty{margin:0}
 .side{-webkit-flex:1;flex:1;margin-left:4%;min-width:0;display:-webkit-flex;display:flex;
   -webkit-flex-direction:column;flex-direction:column}
 .side-head{display:-webkit-flex;display:flex;-webkit-justify-content:space-between;
@@ -85,15 +91,23 @@ img{display:block}
 .join .code{font-size:2.3rem;margin:.3rem 0 0;letter-spacing:.06em}
 .side h2{font-size:1.4rem;margin-bottom:.6rem}
 .queue{list-style:none}
-.queue li{padding:.55rem 0;border-top:1px solid #3b3838}
+.queue li{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;padding:.55rem 0;border-top:1px solid #3b3838}
 .queue .song{display:block;font-size:1.2rem;font-weight:700;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
-.queue .by{display:block;font-size:1rem;color:#b8b3b3}
+.queue .by{display:-webkit-flex;display:flex;font-size:1rem;color:#b8b3b3;white-space:nowrap}
+.queue .artist{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.queue .adder{-webkit-flex:none;flex:none;max-width:70%;overflow:hidden;text-overflow:ellipsis}
+.row-text{-webkit-flex:1;flex:1;min-width:0}
+/* 16:9 and as tall as the two lines beside it. The note shows until the picture does, or in its place. */
+.cover{width:5.2rem;height:2.925rem;margin-right:.9rem;-webkit-flex:none;flex:none;overflow:hidden;
+  border-radius:.4rem;background:#2d2d2d ${NOTE} center/1.3rem no-repeat}
+.cover img{width:100%;height:100%;object-fit:cover}
 .more{font-size:1.05rem;color:#b8b3b3;padding-top:.55rem;border-top:1px solid #3b3838}
+.more:empty{border:0;padding:0}
 .connection{font-size:1.1rem;color:#ff9b9b;margin-top:auto;padding-top:1rem}
 #pair-idle .button{margin-top:1.6rem}
 @media (prefers-reduced-motion:reduce){.dot{-webkit-animation:none;animation:none}}
-`;
+${FIRE_CSS}`;
 
 const LOGO = '<img src="/bonfire_logo_only_transparent.png" alt="">';
 
@@ -123,9 +137,10 @@ const BODY = `
   </div>
 </main>
 <main id="play" class="screen play" hidden>
+  ${FIRE_HTML}
   <div class="stage">
     <div class="frame"><div id="player" class="player"><p class="placeholder">The music starts here</p></div></div>
-    <div class="now">
+    <div id="now" class="now">
       <p id="now-label" class="label" hidden>Now playing</p>
       <h1 id="now-title"></h1>
       <p id="now-by" class="by"></p>
