@@ -58,6 +58,7 @@ const party: RoomView = {
   guestList: null,
   started: true,
   paused: false,
+  pauseReason: null,
   current: item("q0", "Smoke Signals", "Copper & Pine", "Ada", 0),
   queue: QUEUE,
   notice: null,
@@ -66,6 +67,7 @@ const party: RoomView = {
   onScreen: false,
   volume: 100,
   position: null,
+  screenLost: false,
 };
 
 const host = {

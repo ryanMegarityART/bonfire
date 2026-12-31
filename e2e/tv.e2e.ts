@@ -9,7 +9,12 @@ const TV = {
   deviceScaleFactor: 1,
 };
 
-const [ONE, TWO, THREE] = ["songone_001", "songtwo_002", "songthr_003"];
+const [ONE, TWO, THREE, FOUR] = [
+  "songone_001",
+  "songtwo_002",
+  "songthr_003",
+  "songfou_004",
+];
 
 async function newPage(browser: Browser, options = {}): Promise<Page> {
   const context = await browser.newContext(options);
@@ -42,13 +47,15 @@ async function openTv(browser: Browser, { blocksSound = false } = {}) {
       window.fakeAutoplayBlocked = true;
     });
   await tv.goto("/tv");
-  await expect(tv.getByText("Waiting for your phone…")).toBeVisible();
+  await expect(tv.getByText("Waiting for the host’s phone…")).toBeVisible();
   const code = ((await tv.locator("#pair-code").textContent()) ?? "").replace(
     /\s/g,
     "",
   );
   expect(code).toMatch(/^\d{6}$/);
-  await expect(tv.getByRole("img", { name: /QR code to link/ })).toBeVisible();
+  await expect(
+    tv.getByRole("img", { name: /QR code for the host to link/ }),
+  ).toBeVisible();
   return { tv, code };
 }
 
@@ -126,6 +133,7 @@ test("a phone host moves the music to a TV, uses the phone as the remote, and ta
     ben.getByRole("heading", { name: "Only the host can choose the TV" }),
   ).toBeVisible();
   await expect(ben.getByRole("button", { name: /Play it/ })).toHaveCount(0);
+  await expect(ben.getByRole("button", { name: /Start/ })).toHaveCount(0);
 
   // The TV says when a song ends, and the party moves on by one.
   await endSong(tv);
@@ -138,7 +146,7 @@ test("a phone host moves the music to a TV, uses the phone as the remote, and ta
   await expectPlaying(phone, THREE);
   await expect(phone.getByTestId("player")).toBeVisible();
   await expect(tv.getByText(/The music moved to another screen/)).toBeVisible();
-  await expect(tv.getByText("Waiting for your phone…")).toBeVisible();
+  await expect(tv.getByText("Waiting for the host’s phone…")).toBeVisible();
 
   // Scanning that TV with the phone's camera opens the link page: one confirmation, and it plays there.
   const next = ((await tv.locator("#pair-code").textContent()) ?? "").replace(
@@ -201,5 +209,213 @@ test("a phone with no party starts one by scanning a TV", async ({
   const home = await newPage(browser, TV);
   await home.goto("/");
   await home.getByRole("link", { name: /Open the TV screen/ }).click();
-  await expect(home.getByText("Waiting for your phone…")).toBeVisible();
+  await expect(home.getByText("Waiting for the host’s phone…")).toBeVisible();
+});
+
+let households = 0;
+
+/**
+ * A host's phone with a party playing ONE, a guest, and songs waiting. Each from its own address, as at
+ * different homes: the server lets one address start 10 parties an hour, and the whole suite starts more.
+ */
+async function partyOnPhone(browser: Browser, songs = [ONE, TWO]) {
+  const phone = await newPage(browser, {
+    extraHTTPHeaders: { "x-real-ip": `198.51.100.${++households}` },
+  });
+  await phone.goto("/");
+  await phone.getByRole("button", { name: "Start a party" }).click();
+  await phone.waitForURL(/\/host\/[A-Z]{6}$/);
+  const party = phone.url().split("/").at(-1)!;
+  const ada = await joinParty(browser, party, "Ada");
+  for (const id of songs) await addSong(ada, id);
+  await phone.getByRole("button", { name: "Start the music" }).click();
+  await expectPlaying(phone, songs[0]);
+  return { phone, party, ada };
+}
+
+/** Links the TV showing `code` from the host's phone, by its link page. */
+async function linkFromPhone(phone: Page, code: string, via = "?via=tv") {
+  const back = phone.url();
+  await phone.goto(`/link/${code}${via}`);
+  await phone.getByRole("button", { name: "Play it on the TV" }).click();
+  await phone.waitForURL(back);
+  await expect(
+    phone.getByRole("heading", { name: "Playing on the TV" }),
+  ).toBeVisible();
+}
+
+/** What a phone does as its camera app opens: the page goes out of sight, or comes back. */
+const setHidden = (page: Page, hidden: boolean) =>
+  page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => h,
+    });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (h ? "hidden" : "visible"),
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+
+test("a guest cannot take a waiting TV, and a TV can always show a new code", async ({
+  browser,
+}) => {
+  const { phone, party, ada } = await partyOnPhone(browser);
+  const { tv, code } = await openTv(browser);
+  await expect(tv.getByText(/For the host:/)).toBeVisible();
+
+  // A guest who scans it is sent back to their party, never offered one of their own.
+  await ada.goto(`/link/${code}?via=tv`);
+  await expect(
+    ada.getByRole("heading", { name: "Only the host can choose the TV" }),
+  ).toBeVisible();
+  await expect(ada.getByRole("button", { name: /Start|Play/ })).toHaveCount(0);
+  await ada.getByRole("link", { name: `Add songs to party ${party}` }).click();
+  await ada.waitForURL(new RegExp(`/room/${party}$`));
+  await expect(tv.getByText("Waiting for the host’s phone…")).toBeVisible();
+
+  // A link someone sent names the TV's code, and "Not now" is the easy choice.
+  await phone.goto(`/link/${code}`);
+  await expect(
+    phone.getByText(
+      `Only do this if the TV in front of you shows ${code.slice(0, 3)} ${code.slice(3)}.`,
+    ),
+  ).toBeVisible();
+  await expect(phone.getByRole("link", { name: "Not now" })).toHaveClass(
+    /(^| )bg-primary( |$)/,
+  );
+  await phone.getByRole("button", { name: "Play it on the TV" }).click();
+  await phone.waitForURL(new RegExp(`/host/${party}$`));
+  await expectPlaying(tv, ONE);
+
+  // Whoever is at the TV can let go: two presses, so a stray OK does not stop the music.
+  const newCode = tv.getByRole("button", { name: /new code/ });
+  await newCode.focus();
+  await tv.keyboard.press("Enter");
+  await expect(newCode).toHaveText(/Press OK again/);
+  await tv.keyboard.press("Enter");
+  await expect(tv.getByText("Waiting for the host’s phone…")).toBeVisible();
+  const second = ((await tv.locator("#pair-code").textContent()) ?? "").replace(
+    /\s/g,
+    "",
+  );
+  expect(second).not.toBe(code);
+  // The music is back on the host's phone.
+  await expect(phone.getByTestId("player")).toBeVisible();
+  await expectPlaying(phone, ONE);
+
+  // It works when the party cannot be reached at all.
+  await linkFromPhone(phone, second);
+  await expect(tv.getByRole("heading", { name: `Song ${ONE}` })).toBeVisible();
+  await tv.route("**/api/rooms/**", (route) => route.abort());
+  await expect(tv.getByText("Connection lost. Trying again…")).toBeVisible();
+  await tv.getByRole("button", { name: /new code/ }).click();
+  await tv.getByRole("button", { name: /new code/ }).click();
+  await expect(tv.getByText("Waiting for the host’s phone…")).toBeVisible();
+  await expect(
+    tv.getByRole("heading", { name: /Play your party/ }),
+  ).toBeVisible();
+});
+
+test("the host and guests hear when the TV goes quiet, and the phone takes over", async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const { phone, ada } = await partyOnPhone(browser);
+  const { tv, code } = await openTv(browser);
+  await linkFromPhone(phone, code);
+  await expectPlaying(tv, ONE);
+
+  // Switched off at the wall.
+  await tv.context().close();
+  await expect(
+    phone.getByRole("heading", { name: "The TV isn’t answering" }),
+  ).toBeVisible({ timeout: 70_000 });
+  await expect(ada.getByText(/The TV isn.t answering/)).toBeVisible();
+  await phone
+    .getByRole("button", { name: "Play on this phone instead" })
+    .click();
+  await expectPlaying(phone, ONE);
+  await expect(ada.getByText(/The TV isn.t answering/)).toHaveCount(0);
+});
+
+test("a TV that cannot play pauses after three songs in a row, keeping the queue", async ({
+  browser,
+}) => {
+  const { phone, ada } = await partyOnPhone(browser, [ONE, TWO, THREE, FOUR]);
+  const { tv, code } = await openTv(browser);
+  // Every song errors as it loads, as in a TV browser YouTube does not support.
+  await tv.evaluate(() => {
+    window.fakeFailAll = true;
+  });
+  await linkFromPhone(phone, code);
+  for (const id of [ONE, TWO]) {
+    await expectPlaying(tv, id);
+    await expect(
+      tv.getByText(/can.t be played here\. Moving on/),
+    ).toBeVisible();
+  }
+  await expectPlaying(tv, THREE);
+  await expect(
+    phone.getByText(/The TV couldn.t play the last few songs/),
+  ).toBeVisible();
+  await expect(tv.getByText(/the music is paused/)).toBeVisible();
+  await expect(ada.getByRole("heading", { name: "Paused" })).toBeVisible();
+  // Nothing more is skipped: THREE is still current and FOUR still waits.
+  await tv.waitForTimeout(6_000);
+  await expectPlaying(tv, THREE);
+  await expect(ada.getByRole("region", { name: "Paused" })).toContainText(
+    `Song ${THREE}`,
+  );
+  await expect(phone.getByText(`Song ${FOUR}`)).toBeVisible();
+
+  // Resume tries the song again.
+  await tv.evaluate(() => {
+    window.fakeFailAll = false;
+  });
+  await phone.getByRole("button", { name: "Resume" }).click();
+  await expect.poll(async () => (await playing(tv)).state).toBe(1);
+  await expectPlaying(tv, THREE);
+  await expect(
+    phone.getByText(/The TV couldn.t play the last few songs/),
+  ).toHaveCount(0);
+});
+
+test("scanning with the phone's camera hands the TV the music playing, never a pause the host chose", async ({
+  browser,
+}) => {
+  const { phone, party, ada } = await partyOnPhone(browser);
+
+  // The host paused on purpose: leaving the page and coming back leaves it paused.
+  await phone.getByRole("button", { name: "Pause" }).click();
+  await expect(ada.getByRole("heading", { name: "Paused" })).toBeVisible();
+  await setHidden(phone, true);
+  await setHidden(phone, false);
+  await phone.waitForTimeout(3_000);
+  await expect(ada.getByRole("heading", { name: "Paused" })).toBeVisible();
+  await expect.poll(async () => (await playing(phone)).state).toBe(2);
+  await phone.getByRole("button", { name: "Resume" }).click();
+  await expect.poll(async () => (await playing(phone)).state).toBe(1);
+  await expect(ada.getByRole("heading", { name: "Paused" })).toHaveCount(0);
+
+  // The camera app opens: the page goes, and the party pauses meanwhile.
+  const { tv, code } = await openTv(browser);
+  await setHidden(phone, true);
+  await expect(ada.getByRole("heading", { name: "Paused" })).toBeVisible();
+  // The camera hands the TV's link to the browser, in a new tab.
+  const scanned = await phone.context().newPage();
+  await scanned.goto(`/link/${code}?via=tv`);
+  await scanned.getByRole("button", { name: "Play it on the TV" }).click();
+  await scanned.waitForURL(new RegExp(`/host/${party}$`));
+  await expectPlaying(tv, ONE);
+  await expect.poll(async () => (await playing(tv)).state).toBe(1);
+  await expect(ada.getByRole("heading", { name: "Paused" })).toHaveCount(0);
+
+  // The old tab coming back changes nothing.
+  await setHidden(phone, false);
+  await expect(
+    phone.getByRole("heading", { name: "Playing on the TV" }),
+  ).toBeVisible();
+  await expect.poll(async () => (await playing(tv)).state).toBe(1);
 });

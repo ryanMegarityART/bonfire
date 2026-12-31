@@ -44,10 +44,13 @@ export function HostScreen({ code }: { code: string }) {
     code,
     isPhone && plays && here === true,
     Boolean(view?.current && !view.paused),
-    useCallback(() => {
-      void send({ type: "pause", paused: false });
-      tapToPlay();
-    }, [send, tapToPlay]),
+    useCallback(async () => {
+      // Only a pause made by leaving the page is undone: one the host chose meanwhile stays.
+      const now = await roomApi
+        .command(code, { type: "pause", paused: false, reason: "away" })
+        .catch(() => null);
+      if (now && !now.paused) tapToPlay();
+    }, [code, tapToPlay]),
   );
 
   const gone = ended || error !== null;

@@ -11,6 +11,7 @@ import {
   requireMember,
   viewFor,
   withoutGuest,
+  withoutScreen,
   type LookupFailure,
   type Party,
   type PartyCommand,
@@ -34,6 +35,18 @@ export interface RoomView extends PartyView {
    * carries on from there. Null for everyone else, and when nothing is known.
    */
   position: { itemId: string; seconds: number } | null;
+  /**
+   * A linked screen plays the music but has not been heard from for SCREEN_LOST_MS: it may be off, asleep or
+   * off the Wi-Fi. Absent from servers older than this field.
+   */
+  screenLost: boolean;
+}
+
+/** A poll's answer when the party is still at the version the browser has. */
+export interface Unchanged {
+  unchanged: true;
+  /** As RoomView.screenLost, which can change without a new version. */
+  screenLost: boolean;
 }
 
 /**
@@ -46,10 +59,14 @@ export type ClientCommand =
   | { type: "end" }
   | { type: "play-here" };
 
-/** What a linked screen may tell the party: what its player did. */
+/**
+ * What a linked screen may tell the party: what its player did. `release` is the screen letting go of the
+ * music (someone chose "Show a new code" on it), which goes back to the host's browser.
+ */
 export type PlayerCommand =
   | Extract<PartyCommand, { type: "advance" } | { type: "pause" }>
-  | { type: "position"; itemId: string; seconds: number; duration?: number };
+  | { type: "position"; itemId: string; seconds: number; duration?: number }
+  | { type: "release" };
 
 /** A screen's pairing as the screen sees it. */
 export type PairingState =
@@ -61,6 +78,15 @@ export const PAIRING_TTL_MS = 10 * 60 * 1000;
 
 /** Digits in a screen's code: easy on a phone's number pad, and only good for 10 minutes. */
 export const PAIRING_CODE_LENGTH = 6;
+
+/**
+ * A linked screen asks for the party every few seconds; after this long without a word, the host and guests
+ * are told it seems lost.
+ */
+export const SCREEN_LOST_MS = 30 * 1000;
+
+/** How often a screen's polls are written down: well inside SCREEN_LOST_MS, without a write per poll. */
+export const SCREEN_SEEN_EVERY_MS = 10 * 1000;
 
 /** A remembered position is trusted for this long; after that a new player starts the song again. */
 export const POSITION_TRUSTED_MS = 6 * 60 * 60 * 1000;
@@ -138,15 +164,15 @@ export interface RoomService {
     admit?: () => void,
   ): Promise<{ memberId: string; view: RoomView }>;
   /**
-   * The party as this member sees it, or null when it is still at version `since`. `screenId` is the screen
-   * seat this browser holds for the party, if any.
+   * The party as this member sees it, or `Unchanged` when it is still at version `since`. `screenId` is the
+   * screen seat this browser holds for the party, if any; its polls tell the party the screen is there.
    */
   view(
     code: string,
     memberId: string | null,
     since?: number,
     screenId?: string | null,
-  ): Promise<RoomView | null>;
+  ): Promise<RoomView | Unchanged>;
   /** Adds the song behind a pasted link. */
   addLink(
     code: string,
@@ -181,12 +207,14 @@ export interface RoomService {
   pairing(screenId: string): Promise<PairingState | null>;
   /**
    * Moves party `code`'s music to the screen showing `screenCode`, for the host only. The code works once
-   * and only while it is fresh.
+   * and only while it is fresh, and is used up only when the party has moved. `admit` (the rate limit on
+   * tries) runs once the caller is known to be the host, before the code is checked.
    */
   linkScreen(
     code: string,
     memberId: string | null,
     screenCode: string,
+    admit?: () => void,
   ): Promise<RoomView>;
 }
 
@@ -202,14 +230,20 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     memberId: string | null,
     screenId: string | null = null,
     position: PlayPosition | null = null,
+    screenHeardAt: Date | null = null,
   ): RoomView => {
     const seen = viewFor(party, version, memberId, screenId);
     return {
       ...seen,
       canSearch: deps.search !== null,
       position: seen.isPlayer ? positionNow(party, position) : null,
+      screenLost: Boolean(party.screen) && isLost(screenHeardAt),
     };
   };
+
+  /** Whether a screen last heard at `heardAt` is lost; one never heard (linked before this) is not. */
+  const isLost = (heardAt: Date | null | undefined) =>
+    heardAt ? now() - heardAt.getTime() > SCREEN_LOST_MS : false;
 
   /** Where the current song has got to by now, going by the player's last report. */
   const positionNow = (party: Party, position: PlayPosition | null) => {
@@ -237,7 +271,10 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     return stored;
   }
 
-  /** Loads, changes and saves the party, trying again when someone else saved first. */
+  /**
+   * Loads, changes and saves the party, trying again when someone else saved first. When the change pauses
+   * or resumes the song, where it had got to is saved with it, so paused time never counts as played.
+   */
   async function update(
     code: string,
     change: (party: Party) => Party | Promise<Party>,
@@ -246,13 +283,47 @@ export function createRoomService(deps: ServiceDeps): RoomService {
       // Backs off up to 250 ms, with jitter so phones that clashed once do not clash in step.
       if (attempt > 0)
         await sleep(Math.min(250, 10 * 2 ** attempt) * (0.5 + Math.random()));
-      const { party, version } = await load(code);
+      const { party, version, position } = await load(code);
       const next = await change(party);
       if (next === party) return { party, version };
       const saved = await store.save(version, next);
-      if (saved !== null) return { party: next, version: saved };
+      if (saved !== null) {
+        await notePause(party, next, position ?? null);
+        return { party: next, version: saved };
+      }
     }
     throw new ApiError(503, "busy", "Lots happening at once. Try again.");
+  }
+
+  /** Fixes the position at the moment of a pause, and restarts its clock at the moment of a resume. */
+  async function notePause(
+    before: Party,
+    after: Party,
+    position: PlayPosition | null,
+  ): Promise<void> {
+    if (
+      before.paused === after.paused ||
+      !position ||
+      !after.current ||
+      before.current?.id !== after.current.id ||
+      position.itemId !== after.current.id
+    )
+      return;
+    const elapsed = Math.max(0, now() - position.at) / 1000;
+    const seconds = position.seconds + (before.paused ? 0 : elapsed);
+    try {
+      await store.savePosition(after.code, {
+        ...position,
+        seconds:
+          position.duration === undefined
+            ? seconds
+            : Math.min(seconds, position.duration),
+        at: now(),
+      });
+    } catch (error) {
+      // The song then carries on from a little further on, as before this was recorded.
+      console.error(`could not note the pause in party ${after.code}:`, error);
+    }
   }
 
   async function makeSpace(): Promise<void> {
@@ -285,6 +356,26 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     } catch (error) {
       markedAt.delete(key);
       console.error(`could not note who is in party ${code}:`, error);
+    }
+  }
+
+  const screenMarkedAt = new Map<string, number>();
+
+  /** Notes that this party's linked screen is here, if `screenId` is it. Never fails the request. */
+  async function markScreenSeen(code: string, screenId: string): Promise<void> {
+    const key = `${code}.${screenId}`;
+    const t = now();
+    if (t - (screenMarkedAt.get(key) ?? -Infinity) < SCREEN_SEEN_EVERY_MS)
+      return;
+    screenMarkedAt.set(key, t);
+    if (screenMarkedAt.size > 10_000)
+      for (const [k, at] of screenMarkedAt)
+        if (t - at >= SCREEN_SEEN_EVERY_MS) screenMarkedAt.delete(k);
+    try {
+      await store.markScreenSeen(code, screenId, new Date(t));
+    } catch (error) {
+      screenMarkedAt.delete(key);
+      console.error(`could not note the screen of party ${code}:`, error);
     }
   }
 
@@ -357,13 +448,21 @@ export function createRoomService(deps: ServiceDeps): RoomService {
 
     async view(code, memberId, since, screenId = null) {
       if (memberId) await markSeen(code, memberId);
-      if (
-        since !== undefined &&
-        (await store.version(code, expiredBefore())) === since
-      )
-        return null;
-      const { party, version, position } = await load(code);
-      return view(party, version, memberId, screenId, position ?? null);
+      if (screenId) await markScreenSeen(code, screenId);
+      if (since !== undefined) {
+        const pulse = await store.pulse(code, expiredBefore());
+        if (pulse?.version === since)
+          return { unchanged: true, screenLost: isLost(pulse.screenHeardAt) };
+      }
+      const { party, version, position, screenHeardAt } = await load(code);
+      return view(
+        party,
+        version,
+        memberId,
+        screenId,
+        position ?? null,
+        screenHeardAt,
+      );
     },
 
     async addLink(code, memberId, link) {
@@ -444,6 +543,14 @@ export function createRoomService(deps: ServiceDeps): RoomService {
         held.find((seat) => seat === party.hostId) ??
         held[0] ??
         null;
+      for (const seat of held) await markScreenSeen(code, seat);
+      if (command.type === "release") {
+        await update(code, (p) => {
+          const seat = held.find((id) => id === p.screen?.id) ?? null;
+          return withoutScreen(p, seat);
+        });
+        return;
+      }
       if (command.type !== "position") {
         await update(code, (p) => applyCommand(p, pick(p), command, now()));
         return;
@@ -500,25 +607,55 @@ export function createRoomService(deps: ServiceDeps): RoomService {
           };
     },
 
-    async linkScreen(code, memberId, screenCode) {
-      // The host's seat first, so a guest who scanned the TV cannot use up its code.
+    async linkScreen(code, memberId, screenCode, admit = () => {}) {
+      // The host's seat first, so a guest who scanned the TV cannot use up its code, nor the tries.
       requireHost((await load(code)).party, memberId);
-      const screenId = await store.linkPairing(
-        screenCode,
-        code,
-        new Date(now()),
-        new Date(now() + PAIRING_TTL_MS),
+      admit();
+      const noScreen = new ApiError(
+        404,
+        "no-screen",
+        "No TV is showing that code. Check the code on the TV: it changes every 10 minutes.",
       );
-      if (!screenId)
-        throw new ApiError(
-          404,
-          "no-screen",
-          "No TV is showing that code. Check the code on the TV: it changes every 10 minutes.",
+      const screenId = await store.waitingPairing(screenCode, new Date(now()));
+      if (!screenId) throw noScreen;
+      // The party moves first and the code is used up after, so a party that could not be changed leaves
+      // the code working; if someone else used the code in between, the party moves back.
+      let before: string | null = null;
+      const moved = await update(code, (p) => {
+        before = p.screen?.id ?? null;
+        return applyCommand(
+          p,
+          memberId,
+          { type: "move-player", screenId },
+          now(),
         );
-      const { party, version } = await update(code, (p) =>
-        applyCommand(p, memberId, { type: "move-player", screenId }, now()),
-      );
-      return view(party, version, memberId);
+      });
+      const claimed = await store
+        .linkPairing(
+          screenCode,
+          code,
+          new Date(now()),
+          new Date(now() + PAIRING_TTL_MS),
+        )
+        .catch((error: unknown) => {
+          console.error(`could not use up TV code for party ${code}:`, error);
+          return null;
+        });
+      if (claimed !== screenId) {
+        await update(code, (p) =>
+          p.screen?.id === screenId
+            ? applyCommand(
+                p,
+                memberId,
+                { type: "move-player", screenId: before },
+                now(),
+              )
+            : p,
+        );
+        throw noScreen;
+      }
+      await markScreenSeen(code, screenId);
+      return view(moved.party, moved.version, memberId);
     },
   };
 }

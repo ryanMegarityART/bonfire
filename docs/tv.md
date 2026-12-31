@@ -1,9 +1,17 @@
 # The TV page (`/tv`)
 
-A TV opens `/tv` and shows a QR code and a 6-digit code: nothing to type or press on the remote. The
-host scans it with the phone that started the party (or types the code under **Play on a TV or
-laptop**), confirms on the phone, and the TV plays the party's music from where it was. A phone with
-no party that scans it starts one. The TV also shows the party's own code for guests and what is next.
+A TV opens `/tv` and shows a QR code and a 6-digit code, marked as being for the host: nothing to type
+or press on the remote. The host scans it with the phone that started the party (or types the code
+under **Play on a TV or laptop**), confirms on the phone, and the TV plays the party's music from where
+it was, still playing if it was playing before the camera opened. A phone with no party that scans it
+starts one; a guest's phone is sent back to its party to add songs. The TV also shows the party's own
+code for guests and what is next.
+
+**Show a new code** is on the TV at all times (beside the party's name while it plays, where a second
+press confirms it). It lets go of the party, whose music goes back to the host's phone, and shows a
+fresh code, also when the party has ended or cannot be reached. A TV left waiting asks for news every
+2 seconds for 5 minutes, then every 10 seconds; after an hour it stops and shows **Press OK to show a
+code**.
 
 ## Built for old TV browsers
 
@@ -41,13 +49,35 @@ by itself; OK works wherever the focus is.
   TV) stops at its next poll, and a TV the music has left can no longer report songs as ended.
 - Linking needs the host's seat. A guest who scans the TV is told only the host can, and the server
   refuses it anyway (403) without using up the code.
-- The TV code lives 10 minutes, works once, and tries are limited to 20 per 10 minutes per address.
+- The TV code lives 10 minutes, works once, and tries are limited to 20 per 10 minutes per host seat,
+  counted only once the host's seat is checked, so a guest on the same Wi-Fi cannot use them up. The
+  code is used up only once the party has moved (if two phones use it at the same moment, the loser's
+  party moves back).
+- The link page names the TV's code ("Only do this if the TV in front of you shows 482 193"). The TV's
+  QR code adds `?via=tv`; without it the link may have come from anyone, so **Not now** is the main
+  button.
   The phone asks "Play party KTBMRW on the TV?" first, and the TV then shows that party's code.
   Left as it is: someone trying codes from many addresses could, rarely, land their party on a stranger's
   TV that is waiting with a code (a hit is about one in a million per try for each waiting TV). It
   takes nothing from anyone's party, and that TV's owner sees a party code they do not know.
-- The TV gets its own cookie (`bonfire_player_<code>`, signed for the player only): it can play, pause
-  and report songs, but it is no member and never holds the host's seat.
+- The TV gets its own cookie (`bonfire_player_<code>`, signed for the player only): it can play, pause,
+  report songs and let go, but it is no member and never holds the host's seat. That cookie counts as
+  a seat for the wrong-code limit, so a guesser on the party's Wi-Fi cannot shut the TV out.
+
+## When something goes wrong
+
+- **A lost TV.** The TV's polls (every 2.5 seconds, written down at most every 10) are its heartbeat,
+  kept in `bonfire.seats` beside the members'. After 30 seconds without one, the host's remote says
+  "The TV isn't answering" with **Play on this phone instead**, and guests see a notice. Polls that
+  find nothing new learn this from the `X-Bonfire-Screen-Lost` header on the 204.
+- **A TV that cannot play.** After three songs in a row fail on any player (TV or host's browser), the
+  player stops on the third, the party is paused with reason "failing", every song stays in the queue,
+  and the host is told. Resume tries that song again.
+- **Paused time.** A pause or resume saves where the song had got to, so paused time never counts as
+  played when the music moves to another screen.
+- **Leaving the page.** A phone that plays pauses the party as its page goes (reason "away"). Coming
+  back undoes only that pause, never one the host chose meanwhile, and linking a TV meanwhile carries
+  on playing.
 
 ## Not tried on a real TV
 

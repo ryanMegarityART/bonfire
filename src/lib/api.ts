@@ -1,6 +1,8 @@
 import type { Track } from "@/core";
 import type { ClientCommand, PlayerCommand, RoomView } from "@/server/service";
 
+import { SCREEN_LOST_HEADER } from "./api-headers";
+
 /** An error the server explained; `message` is written for the person using the page. */
 export class RoomApiError extends Error {
   constructor(
@@ -18,6 +20,14 @@ export class RoomApiError extends Error {
 const TIMEOUT_MS = 12_000;
 
 async function call(path: string, init?: RequestInit): Promise<unknown> {
+  return (await request(path, init)).body;
+}
+
+/** `call`, with the response's headers. */
+async function request(
+  path: string,
+  init?: RequestInit,
+): Promise<{ body: unknown; headers: Headers }> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -33,7 +43,7 @@ async function call(path: string, init?: RequestInit): Promise<unknown> {
       "Can't reach the party. Check your connection and try again.",
     );
   }
-  if (response.status === 204) return null;
+  if (response.status === 204) return { body: null, headers: response.headers };
   const body = (await response.json().catch(() => null)) as {
     error?: { code: string; message: string };
   } | null;
@@ -44,7 +54,7 @@ async function call(path: string, init?: RequestInit): Promise<unknown> {
       body?.error?.message ??
         `The server answered ${response.status}. Try again.`,
     );
-  return body;
+  return { body, headers: response.headers };
 }
 
 const post = (path: string, body: unknown = {}) =>
@@ -59,10 +69,22 @@ export const roomApi = {
   join: (code: string, name: string) =>
     post(`/api/rooms/${code}/join`, { name }),
   /** Null when the party is still at version `since`. */
-  view: (code: string, since?: number) =>
-    call(
+  view: async (code: string, since?: number) =>
+    (await roomApi.poll(code, since)).view,
+  /**
+   * `view`, with whether the party's TV seems lost, which can change while the version does not: null when
+   * the server did not say (the view has it then, or an older server).
+   */
+  poll: async (code: string, since?: number) => {
+    const { body, headers } = await request(
       `/api/rooms/${code}${since === undefined ? "" : `?since=${since}`}`,
-    ) as Promise<RoomView | null>,
+    );
+    const lost = headers.get(SCREEN_LOST_HEADER);
+    return {
+      view: body as RoomView | null,
+      screenLost: lost === null ? null : lost === "1",
+    };
+  },
   add: (code: string, link: string) => post(`/api/rooms/${code}/add`, { link }),
   search: async (code: string, query: string) =>
     (
@@ -92,7 +114,8 @@ export function pauseAsThePageHides(code: string): void {
   try {
     void fetch(`/api/rooms/${code}/command`, {
       method: "POST",
-      body: JSON.stringify({ type: "pause", paused: true }),
+      // "away": linking a TV, or coming back, carries on playing; a pause the host chose stays.
+      body: JSON.stringify({ type: "pause", paused: true, reason: "away" }),
       headers: { "Content-Type": "application/json" },
       keepalive: true,
     }).catch(() => {});
