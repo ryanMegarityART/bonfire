@@ -267,7 +267,7 @@ test("make the how-to video", async ({ browser }) => {
   // 1. The TV shows a code; the host scans it and starts a party there.
   const tv = await newPage(browser, TV);
   await tv.goto("/tv");
-  await expect(tv.getByText("Waiting for your phone…")).toBeVisible();
+  await expect(tv.getByText("Waiting for the host’s phone…")).toBeVisible();
   await expect(tv.locator("#pair-qr")).toHaveAttribute("src", /./);
   await snap("tvCode", tv);
   const pairQr = await qrOf(tv, "#pair-qr", "scan-tv-code.png");
@@ -282,7 +282,8 @@ test("make the how-to video", async ({ browser }) => {
   snapOff("guestOff");
   snapOff("hostScan", pairQr);
 
-  await host.goto(`/link/${tvCode}`);
+  // Where the TV's QR code leads (src/tv/client.ts).
+  await host.goto(`/link/${tvCode}?via=tv`);
   const startHere = host.getByRole("button", { name: "Start a party" });
   await expect(startHere).toBeVisible();
   await snap("hostLink", host);

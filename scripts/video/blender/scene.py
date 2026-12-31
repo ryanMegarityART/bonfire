@@ -76,6 +76,7 @@ SWAY_METRES = 0.006
 CAPTION_FADE = 0.35
 CAMERA_SECONDS = 1.0
 GLOW_SECONDS = 0.8
+UNLIT = (255, 140, 80)  # the TV's light before it plays anything: the fire's colour
 # The share of the picture's height kept for the caption at the top (stage.ts CAPTION_BAND).
 CAPTION_BAND = {"wide": 150 / 1080, "tall": 230 / 1920}
 
@@ -134,7 +135,8 @@ def view_at(timeline, t):
 
 
 def glow_at(timeline, t):
-    """The colour what plays on the TV gives off at t, 0..1 RGB, or None (timeline.ts glowAt)."""
+    """The light the TV casts at t (timeline.ts glowAt): its colour at full brightness, 0..1 RGB, and
+    how lit it is, 0 before anything plays (then the colour is the fire's)."""
     shots = [s for s in timeline["shots"] if s["device"] == "tv"]
     index = 0
     for i, s in enumerate(shots):
@@ -142,11 +144,16 @@ def glow_at(timeline, t):
             index = i
     now = shots[index].get("glow")
     before = shots[index - 1].get("glow") if index > 0 else now
-    if not now and not before:
-        return None
-    a, b = before or [0, 0, 0], now or [0, 0, 0]
+
+    def hue(c):
+        r, g, b = c or UNLIT
+        peak = max(r, g, b, 1)
+        return [v / peak for v in (r, g, b)]
+
+    a, b = hue(before), hue(now)
     k = ease((t - shots[index]["at"]) / GLOW_SECONDS)
-    return [(a[i] + (b[i] - a[i]) * k) / 255 for i in range(3)]
+    lit_a, lit_b = (1.0 if before else 0.0), (1.0 if now else 0.0)
+    return [a[i] + (b[i] - a[i]) * k for i in range(3)], lit_a + (lit_b - lit_a) * k
 
 
 def fire_at(t, length):
@@ -491,13 +498,9 @@ def key_everything(scene, camera, captions, holder, screens, layout, shape, time
 
         fire.data.energy = FIRE_WATTS * fire_at(t, length)
         fire.data.keyframe_insert("energy", frame=scene_frame)
-        glow = glow_at(timeline, t)
-        if glow:
-            peak = max(max(glow), 1e-3)
-            tv_light.data.color = [c / peak for c in glow]
-            tv_light.data.energy = TV_GLOW_WATTS * min(1.0, peak * 2.5)
-        else:
-            tv_light.data.energy = TV_GLOW_WATTS * 0.15
+        colour, lit = glow_at(timeline, t)
+        tv_light.data.color = colour
+        tv_light.data.energy = TV_GLOW_WATTS * (0.15 + 0.85 * lit)
         tv_light.data.keyframe_insert("color", frame=scene_frame)
         tv_light.data.keyframe_insert("energy", frame=scene_frame)
 

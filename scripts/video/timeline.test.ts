@@ -9,11 +9,13 @@ import {
   DIMMED,
   ENTER_SECONDS,
   fireAt,
+  GLOW_SECONDS,
   frameTimes,
   LOOP_SECONDS,
   part,
   stateAt,
   TAP_BEFORE,
+  UNLIT,
   type Shot,
   type Timeline,
 } from "./timeline";
@@ -121,8 +123,16 @@ describe("stateAt", () => {
   });
 
   it("lights the room with what plays on the TV, once it plays something", () => {
-    expect(stateAt(timeline, 1).glow).toBeNull();
-    expect(stateAt(timeline, 7).glow).toEqual([200, 100, 0]);
+    expect(stateAt(timeline, 1).glow).toEqual({ colour: UNLIT, lit: 0 });
+    expect(stateAt(timeline, 7).glow).toEqual({
+      colour: [255, 128, 0],
+      lit: 1,
+    });
+    // On the way, one colour turns into the other.
+    const between = stateAt(timeline, 5 + GLOW_SECONDS / 2).glow;
+    expect(between.lit).toBeCloseTo(0.5);
+    expect(between.colour[1]).toBeGreaterThan(128);
+    expect(between.colour[1]).toBeLessThan(140);
   });
 });
 

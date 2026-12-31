@@ -17,9 +17,10 @@ its poster for Play. The captions are listed under it as text, and are also a We
 | `how-it-works-wide.{mp4,webm,jpg}` | 1920x1080, for laptops and TVs; the JPEG is the poster                                    |
 | `how-it-works-tall.{mp4,webm,jpg}` | 1080x1920, for phones held upright                                                        |
 | `how-it-works.vtt`                 | the captions as text                                                                      |
-| `bonfire-loop.{mp4,webm,jpg}`      | 7.5 s silent loop (voting to the next song), 1920x1080, for elsewhere such as a portfolio |
+| `bonfire-loop.{mp4,webm,jpg}`      | 7.2 s silent loop (voting to the next song), 1920x1080, for elsewhere such as a portfolio |
 
-MP4 is H.264, WebM is VP9; each file stays under 2 MB (the script lowers quality until it fits).
+MP4 is H.264, WebM is VP9; each file stays under 2 MB (H.264 steps its quality down until it fits; VP9
+aims at the size in two passes).
 
 ## Making it again: `npm run video`
 
@@ -70,13 +71,13 @@ blender -b -P scripts/video/blender/scene.py -- --screens video-out/screens-loop
 ```
 
 Frames land in `video-out/blender/<shape>/00000.png` onwards. Positions, lens, lights and caption size
-are constants at the top of the script. To encode like the flat video (lower the quality, raise `-crf`,
-if a file is over 2 MB):
+are constants at the top of the script. To encode like the flat video (for the MP4 raise `-crf` if it is
+over 2 MB; the WebM's 557k fills about 1.8 MB of a 26-second video):
 
 ```sh
 ffmpeg -framerate 30 -i video-out/blender/wide/%05d.png -c:v libx264 -preset veryslow -crf 22 \
   -pix_fmt yuv420p -movflags +faststart -an public/video/how-it-works-wide.mp4
-ffmpeg -framerate 30 -i video-out/blender/wide/%05d.png -c:v libvpx-vp9 -b:v 0 -crf 34 \
-  -deadline good -cpu-used 1 -row-mt 1 -pix_fmt yuv420p -an public/video/how-it-works-wide.webm
+for pass in 1 2; do ffmpeg -y -framerate 30 -i video-out/blender/wide/%05d.png -c:v libvpx-vp9 -b:v 557k \
+  -pass $pass -deadline good -cpu-used 1 -row-mt 1 -pix_fmt yuv420p -an public/video/how-it-works-wide.webm; done
 ffmpeg -i video-out/blender/wide/00528.png -q:v 3 public/video/how-it-works-wide.jpg
 ```

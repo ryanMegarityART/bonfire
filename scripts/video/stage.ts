@@ -334,13 +334,10 @@ export async function applyState(
     top: "-8%",
     width: "112%",
     height: "116%",
-    opacity: state.glow ? "0.7" : "0.35",
+    opacity: String(0.35 + 0.35 * state.glow.lit),
   });
-  const [r, g, b] = state.glow ?? [255, 140, 80];
-  // Brighten the colour so it reads as light, whatever the picture's own brightness.
-  const peak = Math.max(r, g, b, 1);
-  const [lr, lg, lb] = [r, g, b].map((c) => Math.round((c / peak) * 255));
-  const strength = state.glow ? 0.45 : 0.22;
+  const [lr, lg, lb] = state.glow.colour;
+  const strength = 0.22 + 0.23 * state.glow.lit;
   document.querySelectorAll<HTMLElement>(".cast").forEach((el) => {
     el.style.background = `radial-gradient(closest-side,rgba(${lr},${lg},${lb},${strength}) 0%,rgba(${lr},${lg},${lb},0) 100%)`;
   });

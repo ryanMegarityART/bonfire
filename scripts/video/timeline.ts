@@ -116,6 +116,11 @@ export interface Timeline {
 export const CAPTION_FADE = 0.35;
 /** How long the end takes to return to the start, so the loop has no jump. */
 export const LOOP_SECONDS = 0.8;
+/** The TV's light eases from one picture's colour to the next over this long. */
+export const GLOW_SECONDS = 0.8;
+/** The colour of the light before the TV plays anything: the fire's. */
+export const UNLIT: [number, number, number] = [255, 140, 80];
+
 /** A camera move, unless its key says otherwise. */
 export const CAMERA_SECONDS = 1.0;
 /** A tap: the finger lands this long before the still changes, and lifts after it. */
@@ -163,7 +168,8 @@ export interface State {
   caption: { text: string; opacity: number } | null;
   camera: CameraState;
   /** The colour the TV casts, already eased between stills; null: only the fire. */
-  glow: [number, number, number] | null;
+  /** The light the TV casts: its colour (full brightness) and how lit it is, 0 before anything plays. */
+  glow: { colour: [number, number, number]; lit: number };
   /** The firelight's strength, about 1, flickering slowly and looping with the video. */
   fire: number;
 }
@@ -341,15 +347,22 @@ function glowAt(timeline: Timeline, t: number): State["glow"] {
   for (let i = 0; i < shots.length; i++) if (shots[i].at <= t) index = i;
   const now = shots[index].glow ?? null;
   const before = index > 0 ? (shots[index - 1].glow ?? null) : now;
-  const k = ease((t - shots[index].at) / 0.8);
-  if (!now && !before) return null;
-  const a = before ?? [0, 0, 0];
-  const b = now ?? [0, 0, 0];
-  return [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * k)) as [
-    number,
-    number,
-    number,
-  ];
+  const k = ease((t - shots[index].at) / GLOW_SECONDS);
+  // As light, a colour's hue matters, not how bright the picture was: scale each to full brightness.
+  const hue = (c: [number, number, number] | null) => {
+    const [r, g, b] = c ?? UNLIT;
+    const peak = Math.max(r, g, b, 1);
+    return [r, g, b].map((v) => (v / peak) * 255);
+  };
+  const [a, b] = [hue(before), hue(now)];
+  return {
+    colour: [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * k)) as [
+      number,
+      number,
+      number,
+    ],
+    lit: (before ? 1 : 0) + ((now ? 1 : 0) - (before ? 1 : 0)) * k,
+  };
 }
 
 /** The firelight: slow, uneven, and the same at the start and the end of `length` seconds. */
