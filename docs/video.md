@@ -29,35 +29,44 @@ Needs ffmpeg (with libx264 and libvpx) on the PATH. It takes a few minutes.
    TV (1920x1080) and two phones (412x915), and plays a party: the real `/tv`, `/link`, host and room pages.
    Songs are made up (`DEMO_SONGS` in `src/server/youtube/fake.ts`), covers are plain drawn skies
    (`scripts/video/covers.ts`), and the fake player shows the cover where the video would play. No real
-   artist, artwork, YouTube logo or music appears. Each step is photographed.
-2. **Script** (`scripts/video/story.ts`): when each photo shows, the captions, and which screen the eye
-   is on. Change words and timing here; `VIDEO_RENDER_ONLY=1 npm run video` films the last capture again.
-3. **Film** (`scripts/video/stage.ts`, `render.ts`): an HTML stage draws the photos in a plain TV and two
-   phones, labelled, with fades, a finger's taps, a camera view while a phone scans, and the caption. It is
+   artist, artwork, YouTube logo or music appears. Each step is photographed, with what the film needs
+   measured on the page: where each queue row is before and after the vote, how far a page scrolled, and
+   the colour of what plays on the TV. Just before each photo, the address the host's page shows ("or type
+   the code at …") is changed from the dev server's (`localhost` and a port) to the real one,
+   `bonfire-one-taupe.vercel.app`: capture only, the app is unchanged.
+2. **Script** (`scripts/video/story.ts`): when each photo shows and how it arrives, the captions (the same
+   words the app lists under the video), and the camera's path. Change words, timing or camera here;
+   `VIDEO_RENDER_ONLY=1 npm run video` films the last capture again.
+3. **Film** (`scripts/video/stage.ts`, `render.ts`): an HTML stage draws the photos in a TV and two
+   labelled phones in a firelit room, the TV casting the colour of what plays on the room and the phones.
+   The camera moves in on the screen that matters (the phone scanning, "Add song", the vote, the TV's
+   queue) and out again. No two pictures are ever mixed: a new page slides or rises in, the TV wipes,
+   a scroll moves the page, the voted song is cut out and climbs the list, and the end returns to the
+   start through black. A finger's taps and a camera view while a phone scans are drawn on top. It is
    filmed frame by frame at 30 fps (`timeline.ts` says what each frame shows) and encoded with ffmpeg.
 
-It also writes `docs/video/stills.jpg` and, for the 3D version, each screen alone
-(`video-out/screens/{tv,host,guest}.mp4`) with `timeline.json`.
+It also writes `docs/video/stills.jpg` and, for the 3D version, each screen alone with its timeline:
+`video-out/screens/` for the whole video and `video-out/screens-loop/` for the short loop.
 
-Options: `VIDEO_SKIP_SCREENS=1` skips the per-screen recordings, `VIDEO_KEEP_FRAMES=1` keeps the PNG
-frames in `video-out/frames`, `VIDEO_CAPTURE_ONLY=1` stops after the photos.
-
-The address the host's page shows ("or type the code at …") is the dev server's, `localhost` and a port.
-Next's dev server refuses other host names, so the video keeps it.
+Options: `VIDEO_SKIP_SCREENS=1` skips the per-screen recordings, `VIDEO_LAYOUTS=wide` makes only the wide
+video, `VIDEO_KEEP_FRAMES=1` keeps the PNG frames in `video-out/frames`, `VIDEO_CAPTURE_ONLY=1` stops
+after the photos.
 
 ## The 3D version (Blender)
 
 `scripts/video/blender/scene.py` builds the same video as a 3D scene: a TV on a cabinet and two phones in
-a dim, warm room, their screens playing `video-out/screens/*.mp4` frame for frame, with the same
-captions, a slow camera sway that loops, and focus that follows the screen the eye should be on.
-Written for Blender 5.3; it has not been run yet.
+a dim room lit by a flickering fire and by the TV's own light (coloured by what plays), their screens
+playing `video-out/screens/*.mp4` frame for frame. The captions and the camera's path are the same as the
+flat video's, read from `timeline.json`: for each view the camera stands in front of that screen, far
+enough that it fills the same share of the picture, and focuses on it. Written for Blender 5.3; it has
+not been run yet.
 
 ```sh
 npm run video                                   # makes video-out/screens first
-blender -b -P scripts/video/blender/scene.py -- --shape wide --still 470      # one frame, to compare
+blender -b -P scripts/video/blender/scene.py -- --shape wide --still 528      # one frame, to compare
 blender -b -P scripts/video/blender/scene.py -- --shape wide                  # every frame (EEVEE, GPU)
 blender -b -P scripts/video/blender/scene.py -- --shape tall --engine cycles --frames 0-120
-blender -b -P scripts/video/blender/scene.py -- --shape wide --loop --out video-out/blender/loop
+blender -b -P scripts/video/blender/scene.py -- --screens video-out/screens-loop --out video-out/blender/loop
 ```
 
 Frames land in `video-out/blender/<shape>/00000.png` onwards. Positions, lens, lights and caption size
@@ -69,5 +78,5 @@ ffmpeg -framerate 30 -i video-out/blender/wide/%05d.png -c:v libx264 -preset ver
   -pix_fmt yuv420p -movflags +faststart -an public/video/how-it-works-wide.mp4
 ffmpeg -framerate 30 -i video-out/blender/wide/%05d.png -c:v libvpx-vp9 -b:v 0 -crf 34 \
   -deadline good -cpu-used 1 -row-mt 1 -pix_fmt yuv420p -an public/video/how-it-works-wide.webm
-ffmpeg -i video-out/blender/wide/00477.png -q:v 3 public/video/how-it-works-wide.jpg
+ffmpeg -i video-out/blender/wide/00528.png -q:v 3 public/video/how-it-works-wide.jpg
 ```

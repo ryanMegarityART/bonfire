@@ -9,9 +9,17 @@ import {
 } from "@playwright/test";
 import { endSong, fakeYouTubeIn } from "../../e2e/fake-youtube";
 import { coverSvg } from "./covers";
-import { renderAll } from "./render";
+import { averageColour, renderAll } from "./render";
 import { STORY, type ShotKey } from "./story";
-import type { Point, Shot, Timeline } from "./timeline";
+import type {
+  Device,
+  Enter,
+  Move,
+  Point,
+  Rect,
+  Shot,
+  Timeline,
+} from "./timeline";
 
 /*
  * Part one of `npm run video`: a real party, played by three browsers (a TV and two phones) against the
@@ -90,7 +98,14 @@ async function newPage(browser: Browser, options: object): Promise<Page> {
   return context.newPage();
 }
 
-const shots: Shot[] = [];
+/** The stills, with what the capture measured: where the TV's picture is, for the light it casts. */
+const shots: (Shot & { glowRect?: Rect })[] = [];
+
+/** The address people type, shown where the dev server's own (localhost and a port) would be. */
+const ADDRESS = "bonfire-one-taupe.vercel.app";
+
+/** How far down each screen was scrolled at its last photo, in CSS pixels. */
+const lastScroll: Partial<Record<Device, number>> = {};
 
 /** Photographs `page` as the still STORY places under `key`. */
 async function snap(
@@ -98,22 +113,99 @@ async function snap(
   page: Page,
   extra: { tap?: Point; scan?: string } = {},
 ) {
-  const { device, at } = STORY.shots[key];
+  const story: { device: Device; at: number; enter?: Enter } = STORY.shots[key];
+  const { device, at, enter } = story;
   const image = `${key}.png`;
   // Let fonts, images and the last transition settle.
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(400);
+  // Capture only: the address the app shows is the real one, not the dev server's.
+  await page.evaluate(
+    ([from, to]) => {
+      const walk = document.createTreeWalker(
+        document.body,
+        NodeFilter.SHOW_TEXT,
+      );
+      for (let n = walk.nextNode(); n; n = walk.nextNode())
+        if (n.nodeValue?.includes(from))
+          n.nodeValue = n.nodeValue.split(from).join(to);
+    },
+    [new URL(page.url()).host, ADDRESS] as const,
+  );
   await page.screenshot({ path: path.join(CAPTURE, image) });
-  shots.push({ key, device, at, image, ...extra });
+  const scrollY = await page.evaluate(() => window.scrollY);
+  const { height } = page.viewportSize()!;
+  const shot: Shot & { glowRect?: Rect } = {
+    key,
+    device,
+    at,
+    image,
+    enter,
+    ...extra,
+  };
+  if (enter === "scroll")
+    shot.scroll = (scrollY - (lastScroll[device] ?? 0)) / height;
+  lastScroll[device] = scrollY;
+  if (device === "tv") {
+    const player = page.locator("#player img");
+    if (await player.isVisible()) shot.glowRect = await rectOf(page, player);
+  }
+  shots.push(shot);
+  return shot;
 }
 
 /** A black screen: a phone not in use yet. */
-function snapOff(key: ShotKey) {
-  const { device, at } = STORY.shots[key];
-  shots.push({ key, device, at, image: "off.png" });
+function snapOff(key: ShotKey, scan?: string) {
+  const story: { device: Device; at: number; enter?: Enter } = STORY.shots[key];
+  shots.push({
+    key,
+    device: story.device,
+    at: story.at,
+    enter: story.enter,
+    image: "off.png",
+    scan,
+  });
 }
 
-/** Where `target` is on its page, as fractions of the screen, for the finger in the video. */
+/** Where `target` is on its page, as fractions of the screen. */
+async function rectOf(page: Page, target: Locator): Promise<Rect> {
+  const box = (await target.boundingBox())!;
+  const { width, height } = page.viewportSize()!;
+  return {
+    x: box.x / width,
+    y: box.y / height,
+    w: box.width / width,
+    h: box.height / height,
+  };
+}
+
+/** Each row of a list: its song's title and where it is. */
+async function rowsOf(
+  page: Page,
+  rows: Locator,
+  title: (row: Locator) => Locator,
+) {
+  const out: { label: string; rect: Rect }[] = [];
+  for (const row of await rows.all())
+    out.push({
+      label: ((await title(row).first().textContent()) ?? "").trim(),
+      rect: await rectOf(page, row),
+    });
+  return out;
+}
+
+/** The rows of `after` that moved since `before`, matched by title. */
+function movesBetween(
+  before: { label: string; rect: Rect }[],
+  after: { label: string; rect: Rect }[],
+): Move[] {
+  return after.flatMap((row) => {
+    const was = before.find((b) => b.label === row.label);
+    return was ? [{ label: row.label, from: was.rect, to: row.rect }] : [];
+  });
+}
+
+/** The middle of `target`, as fractions of the screen, for the finger in the video. */
 async function where(page: Page, target: Locator): Promise<Point> {
   await target.scrollIntoViewIfNeeded();
   const box = (await target.boundingBox())!;
@@ -145,11 +237,16 @@ test("make the how-to video", async ({ browser }) => {
       {
         ...last,
         shots: last.shots
-          .map((s) => ({ ...s, at: STORY.shots[s.key as ShotKey].at }))
+          .map((s) => {
+            const story: { at: number; enter?: Enter } =
+              STORY.shots[s.key as ShotKey];
+            return { ...s, at: story.at, enter: story.enter };
+          })
           .sort((a, b) => a.at - b.at),
         duration: STORY.duration,
         captions: STORY.captions,
         focus: STORY.focus,
+        camera: STORY.camera,
       },
       CAPTURE,
       OUT,
@@ -183,13 +280,7 @@ test("make the how-to video", async ({ browser }) => {
   const guest = await newPage(browser, PHONE);
   snapOff("hostOff");
   snapOff("guestOff");
-  shots.push({
-    key: "hostScan",
-    device: "host",
-    at: STORY.shots.hostScan.at,
-    image: "off.png",
-    scan: pairQr,
-  });
+  snapOff("hostScan", pairQr);
 
   await host.goto(`/link/${tvCode}`);
   const startHere = host.getByRole("button", { name: "Start a party" });
@@ -230,13 +321,7 @@ test("make the how-to video", async ({ browser }) => {
 
   // 2. A friend scans the TV, joins and adds a song.
   const joinQr = await qrOf(tv, "#join-qr", "scan-tv-join.png");
-  shots.push({
-    key: "guestScan",
-    device: "guest",
-    at: STORY.shots.guestScan.at,
-    image: "off.png",
-    scan: joinQr,
-  });
+  snapOff("guestScan", joinQr);
   await guest.goto(`/room/${party}`);
   const join = guest.getByRole("button", { name: "Join the party" });
   await expect(join).toBeVisible();
@@ -263,14 +348,26 @@ test("make the how-to video", async ({ browser }) => {
   });
   await voteUp.scrollIntoViewIfNeeded();
   await snap("guestQueue", guest);
+  const phoneTitle = (row: Locator) => row.locator("p, span").first();
+  const tvTitle = (row: Locator) => row.locator(".song");
+  const guestBefore = await rowsOf(guest, queueRows(guest), phoneTitle);
+  const tvBefore = await rowsOf(tv, tv.locator("#queue li"), tvTitle);
   const voteTap = await where(guest, voteUp);
   await voteUp.click();
   await expect(queueRows(guest).first()).toContainText("Midnight Bicycle");
-  await snap("guestVoted", guest, { tap: voteTap });
+  const voted = await snap("guestVoted", guest, { tap: voteTap });
+  voted.moves = movesBetween(
+    guestBefore,
+    await rowsOf(guest, queueRows(guest), phoneTitle),
+  );
   await expect(tv.locator("#queue li").first()).toContainText(
     "Midnight Bicycle",
   );
-  await snap("tvVoted", tv);
+  const tvVoted = await snap("tvVoted", tv);
+  tvVoted.moves = movesBetween(
+    tvBefore,
+    await rowsOf(tv, tv.locator("#queue li"), tvTitle),
+  );
 
   // 4. The song on the TV ends, and the voted song plays next, everywhere.
   await endSong(tv);
@@ -284,11 +381,15 @@ test("make the how-to video", async ({ browser }) => {
   await expect(host.getByText("Midnight Bicycle").first()).toBeVisible();
   await snap("hostNext", host);
 
+  for (const shot of shots)
+    if (shot.glowRect)
+      shot.glow = averageColour(path.join(CAPTURE, shot.image), shot.glowRect);
   const timeline: Timeline = {
     duration: STORY.duration,
     shots: shots.sort((a, b) => a.at - b.at),
     captions: STORY.captions,
     focus: STORY.focus,
+    camera: STORY.camera,
   };
   writeFileSync(
     path.join(CAPTURE, "timeline.json"),

@@ -8,12 +8,12 @@ video-out/screens/{tv,host,guest}.mp4 and the shared timeline to video-out/scree
 
     blender -b -P scripts/video/blender/scene.py -- [options]
 
-    --screens DIR      the recordings and timeline.json (default: video-out/screens)
+    --screens DIR      the recordings and timeline.json (default: video-out/screens; the short loop's
+                       are in video-out/screens-loop)
     --shape wide|tall  1920x1080 or 1080x1920 (default: wide)
     --engine eevee|cycles   (default: eevee; both render on the GPU)
     --samples N        render samples (default: 64 for EEVEE, 128 for Cycles)
     --frames A-B       video frames to render, from 0 (default: all); e.g. 0-120
-    --loop             only the short loop's frames (timeline.json "loop")
     --still N          render only frame N, to OUT/still-N.png (for comparing with the flat video)
     --font FILE        a .ttf/.otf for the captions (default: Blender's own font)
     --out DIR          where PNG frames go (default: video-out/blender/<shape>)
@@ -70,12 +70,18 @@ LAYOUTS = {
     },
 }
 
-# Calm camera: a slow sway that comes back to where it began, so the loop has no jump.
-SWAY_METRES = 0.025
-# Matches scripts/video/timeline.ts.
+# Calm camera: a slow sway on top of the story's moves, back where it began so the loop has no jump.
+SWAY_METRES = 0.006
+# Matches scripts/video/timeline.ts and stage.ts.
 CAPTION_FADE = 0.35
-LOOP_FADE = 0.8
-FOCUS_FADE = 0.5
+CAMERA_SECONDS = 1.0
+GLOW_SECONDS = 0.8
+# The share of the picture's height kept for the caption at the top (stage.ts CAPTION_BAND).
+CAPTION_BAND = {"wide": 150 / 1080, "tall": 230 / 1920}
+
+# The light: the fire's strength (flickering with fire_at), and the TV's light on the room and phones.
+FIRE_WATTS = 140
+TV_GLOW_WATTS = 60
 
 # ---------------------------------------------------------------------------------------------------
 
@@ -88,7 +94,6 @@ def parse_args():
     p.add_argument("--engine", choices=["eevee", "cycles"], default="eevee")
     p.add_argument("--samples", type=int)
     p.add_argument("--frames")
-    p.add_argument("--loop", action="store_true")
     p.add_argument("--still", type=int)
     p.add_argument("--font")
     p.add_argument("--out")
@@ -105,7 +110,7 @@ def ease(v):
 
 
 def caption_opacities(timeline, t):
-    """Each caption's opacity at t seconds (before the closing fade)."""
+    """Each caption's opacity at t seconds."""
     out = []
     for c in timeline["captions"]:
         if t < c["from"] or t >= c["to"]:
@@ -115,40 +120,39 @@ def caption_opacities(timeline, t):
     return out
 
 
-def focus_weights(timeline, t):
-    """How much the eye is on the TV, the host's phone and the friend's phone at t, summing to 1."""
-
-    def weights(entry):
-        device = entry["device"] if entry else None
-        if device is None:
-            return {"tv": 0.5, "host": 0.25, "guest": 0.25}
-        return {d: 1.0 if d == device else 0.0 for d in ("tv", "host", "guest")}
-
-    focus = timeline["focus"]
-    index = -1
-    for i, f in enumerate(focus):
-        if f["at"] <= t:
+def view_at(timeline, t):
+    """The camera as in timeline.ts cameraAt: (view before, view now, eased progress)."""
+    keys = timeline["camera"]
+    index = 0
+    for i, k in enumerate(keys):
+        if k["at"] <= t:
             index = i
-    now = weights(focus[index] if index >= 0 else None)
-    if index < 0:
-        return now
-    before = weights(focus[index - 1] if index > 0 else None)
-    k = ease((t - focus[index]["at"]) / FOCUS_FADE)
-    return {d: before[d] + (now[d] - before[d]) * k for d in now}
+    key = keys[index]
+    if index == 0:
+        return key["view"], key["view"], 1.0
+    return keys[index - 1]["view"], key["view"], ease((t - key["at"]) / key.get("seconds", CAMERA_SECONDS))
 
 
-def with_loop(value_at, t, start, end):
-    """value_at(t), fading into value_at(start) over the last LOOP_FADE seconds, as frameAt does."""
-    k = ease((t - (end - LOOP_FADE)) / LOOP_FADE)
-    here = value_at(t)
-    if k <= 0:
-        return here
-    there = value_at(start)
-    if isinstance(here, dict):
-        return {key: here[key] * (1 - k) + there[key] * k for key in here}
-    if isinstance(here, list):
-        return [a * (1 - k) + b * k for a, b in zip(here, there)]
-    return here * (1 - k) + there * k
+def glow_at(timeline, t):
+    """The colour what plays on the TV gives off at t, 0..1 RGB, or None (timeline.ts glowAt)."""
+    shots = [s for s in timeline["shots"] if s["device"] == "tv"]
+    index = 0
+    for i, s in enumerate(shots):
+        if s["at"] <= t:
+            index = i
+    now = shots[index].get("glow")
+    before = shots[index - 1].get("glow") if index > 0 else now
+    if not now and not before:
+        return None
+    a, b = before or [0, 0, 0], now or [0, 0, 0]
+    k = ease((t - shots[index]["at"]) / GLOW_SECONDS)
+    return [(a[i] + (b[i] - a[i]) * k) / 255 for i in range(3)]
+
+
+def fire_at(t, length):
+    """The firelight's strength, about 1, the same at both ends (timeline.ts fireAt)."""
+    p = 2 * math.pi * t / length
+    return 1 + 0.06 * math.sin(3 * p) + 0.04 * math.sin(7 * p + 1.3) + 0.025 * math.sin(13 * p + 0.4)
 
 
 # --- Building the scene ------------------------------------------------------------------------------
@@ -331,9 +335,10 @@ def make_room(collection):
         light = bpy.data.objects.new(name, data)
         light.location, light.rotation_euler = location, [math.radians(a) for a in rotation]
         collection.objects.link(light)
+        return light
 
     # A warm low glow from the front left, like a fire, and a cool faint light behind for the edges.
-    area("Glow", (-1.6, 0.4, 0.5), (70, 0, -60), WARM, 90, 1.2)
+    fire = area("Fire", (-1.6, 0.4, 0.5), (70, 0, -60), WARM, FIRE_WATTS, 1.2)
     area("Rim", (1.8, 3.8, 2.6), (-60, 0, 150), (0.55, 0.65, 1.0), 25, 1.5)
 
     world = bpy.data.worlds.new("Room")
@@ -341,17 +346,36 @@ def make_room(collection):
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (*ROOM_DARK, 1)
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 1.0
     bpy.context.scene.world = world
+    return fire
 
 
-def frame_height_at(camera_data, distance, aspect):
-    """The height of the picture at `distance` in front of the camera (sensor_fit AUTO: the sensor
-    width spans the picture's longer side)."""
-    longer = 2 * distance * camera_data.sensor_width / (2 * camera_data.lens)
+def make_tv_light(collection, tv_screen):
+    """The TV's own light on the room and the phones: an area light the size of its screen, just in
+    front of it, coloured by what plays (keyed in key_everything)."""
+    data = bpy.data.lights.new("TV light", "AREA")
+    data.shape = "RECTANGLE"
+    data.size, data.size_y = TV_SCREEN_W, TV_SCREEN_H
+    data.energy = 0
+    light = bpy.data.objects.new("TV light", data)
+    collection.objects.link(light)
+    light.parent = tv_screen
+    light.location = (0, -0.02, 0)
+    # Area lights shine along their -Z; turn that to the screen's -Y, towards the room.
+    light.rotation_euler = (math.radians(-90), 0, 0)
+    return light
+
+
+def frame_height_at(camera_data, distance, aspect, lens=LENS_MM):
+    """The height of the picture at `distance` in front of the camera with a `lens` (sensor_fit AUTO:
+    the sensor width spans the picture's longer side)."""
+    longer = 2 * distance * camera_data.sensor_width / (2 * lens)
     return longer / aspect if aspect >= 1 else longer
 
 
 def make_captions(collection, camera, timeline, layout, font_path):
-    """One text per caption, in front of the camera, each with an opacity it is keyed on."""
+    """One text per caption, in front of the camera, each with an opacity it is keyed on. They hang from
+    a holder that key_everything shrinks across the picture as the lens lengthens, so they keep their
+    size on screen. Returns the opacities and the holder."""
     scene = bpy.context.scene
     w, h = layout["resolution"]
     aspect = w / h
@@ -360,6 +384,9 @@ def make_captions(collection, camera, timeline, layout, font_path):
     frame_w = frame_h * aspect
     spec = layout["caption"]
     font = bpy.data.fonts.load(os.path.abspath(font_path)) if font_path else None
+    holder = bpy.data.objects.new("Captions", None)
+    collection.objects.link(holder)
+    holder.parent = camera
     texts = []
     for i, c in enumerate(timeline["captions"]):
         curve = bpy.data.curves.new(f"Caption {i + 1}", "FONT")
@@ -369,7 +396,7 @@ def make_captions(collection, camera, timeline, layout, font_path):
         if font:
             curve.font = font
         text = bpy.data.objects.new(f"Caption {i + 1}", curve)
-        text.parent = camera
+        text.parent = holder
         text.location = (spec["x"] * frame_w, spec["y"] * frame_h, -distance)
         mat = bpy.data.materials.new(f"Caption {i + 1}")
         mat.use_nodes = True
@@ -387,33 +414,92 @@ def make_captions(collection, camera, timeline, layout, font_path):
         curve.materials.append(mat)
         collection.objects.link(text)
         texts.append(mix.inputs["Fac"])
-    return texts
+    return texts, holder
 
 
-def key_everything(camera, captions, targets, look_at, timeline, fps, frames):
-    """Keys, on every frame, the caption opacities, the camera's sway and aim, and where it focuses."""
-    start, end = 0.0, timeline["duration"]
-    base = Vector(camera.location)
-    look = Vector(look_at)
+def camera_pose(view, screens, base, look_at, camera_data, aspect, band, front):
+    """Where the camera stands, the point it looks at and its lens for a view (timeline.ts View): in
+    front of a screen, far enough that the screen's height fills `fill` of the picture under the
+    caption. It never goes past the phones (y `front`): to come closer to the TV it zooms instead."""
+    if not view.get("device"):
+        return Vector(base), Vector(look_at), LENS_MM
+    obj, width, height = screens[view["device"]]
+    point = view.get("point") or {"x": 0.5, "y": 0.5}
+    fill = view.get("fill", 0.85)
+    m = obj.matrix_world
+    target = m @ Vector(((point["x"] - 0.5) * width, 0, (0.5 - point["y"]) * height))
+    normal = (m.to_3x3() @ Vector((0, -1, 0))).normalized()
+    up = (m.to_3x3() @ Vector((0, 0, 1))).normalized()
+    per_metre = frame_height_at(camera_data, 1.0, aspect)  # picture height one metre away
+    distance = height / (fill * (1 - band) * per_metre)
+    # A whole screen stays inside the picture; a close-up may crop it.
+    widest = width * (0.36 if fill > 1 else 1)
+    distance = max(distance, widest / (0.96 * per_metre * aspect))
+    # Look a little above the point, so it sits in the middle of the picture under the caption.
+    lens = LENS_MM
+    if normal.y < -1e-6 and target.y + normal.y * distance > front:
+        nearest = (target.y - front) / -normal.y
+        lens = LENS_MM * nearest / distance
+        distance = nearest
+    lift = up * (band / 2 * frame_height_at(camera_data, distance, aspect, lens))
+    return target + normal * distance + lift, target + lift, lens
+
+
+def key_everything(scene, camera, captions, holder, screens, layout, shape, timeline, fps, frames, fire, tv_light):
+    """Keys, on every frame: caption opacities, the camera's moves (the story's), its focus, the fire's
+    flicker and the TV's light. The timeline already ends where it began, so all of these loop."""
+    length = timeline["duration"]
+    w, h = layout["resolution"]
+    aspect = w / h
+    band = CAPTION_BAND[shape]
+    # The camera stays a little in front of the nearer phone.
+    front = min(screens["host"][0].matrix_world.translation.y, screens["guest"][0].matrix_world.translation.y) - 0.12
     for frame in range(frames):
         t = frame / fps
         scene_frame = frame + 1
-        for socket, opacity in zip(captions, with_loop(lambda s: caption_opacities(timeline, s), t, start, end)):
+        for socket, opacity in zip(captions, caption_opacities(timeline, t)):
             socket.default_value = opacity
             socket.keyframe_insert("default_value", frame=scene_frame)
-        weights = with_loop(lambda s: focus_weights(timeline, s), t, start, end)
-        # Aim a little towards where the eye should be; sway slowly; focus on it.
-        aim = look.copy()
-        for device, w in weights.items():
-            aim += (targets[device] - look) * w * 0.12
-        sway = math.sin(2 * math.pi * t / end)
-        camera.location = base + Vector((SWAY_METRES * sway, 0, SWAY_METRES * 0.4 * math.sin(4 * math.pi * t / end)))
-        camera.rotation_euler = (aim - camera.location).to_track_quat("-Z", "Y").to_euler()
+
+        before, now, k = view_at(timeline, t)
+        pa, la, lens_a = camera_pose(before, screens, layout["camera"], layout["look_at"], camera.data, aspect, band, front)
+        pb, lb, lens_b = camera_pose(now, screens, layout["camera"], layout["look_at"], camera.data, aspect, band, front)
+        # The point looked at moves straight; the distance changes by the same ratio each moment (as the
+        # flat stage's zoom does), so going in close is as calm as coming out.
+        look = la.lerp(lb, k)
+        oa, ob = pa - la, pb - lb
+        distance = oa.length ** (1 - k) * ob.length**k
+        position = look + oa.normalized().lerp(ob.normalized(), k).normalized() * distance
+        sway = Vector(
+            (
+                SWAY_METRES * math.sin(2 * math.pi * t / length),
+                0,
+                SWAY_METRES * 0.5 * math.sin(4 * math.pi * t / length),
+            )
+        )
+        camera.location = position + sway
+        camera.rotation_euler = (look - camera.location).to_track_quat("-Z", "Y").to_euler()
         camera.keyframe_insert("location", frame=scene_frame)
         camera.keyframe_insert("rotation_euler", frame=scene_frame)
-        distance = sum((targets[d] - camera.location).length * w for d, w in weights.items())
-        camera.data.dof.focus_distance = distance
+        camera.data.lens = lens_a ** (1 - k) * lens_b**k
+        camera.data.keyframe_insert("lens", frame=scene_frame)
+        holder.scale = (LENS_MM / camera.data.lens, LENS_MM / camera.data.lens, 1)
+        holder.keyframe_insert("scale", frame=scene_frame)
+        # Focus on what the camera looks at; when it shows everything, on the TV.
+        camera.data.dof.focus_distance = (look - camera.location).length
         camera.data.dof.keyframe_insert("focus_distance", frame=scene_frame)
+
+        fire.data.energy = FIRE_WATTS * fire_at(t, length)
+        fire.data.keyframe_insert("energy", frame=scene_frame)
+        glow = glow_at(timeline, t)
+        if glow:
+            peak = max(max(glow), 1e-3)
+            tv_light.data.color = [c / peak for c in glow]
+            tv_light.data.energy = TV_GLOW_WATTS * min(1.0, peak * 2.5)
+        else:
+            tv_light.data.energy = TV_GLOW_WATTS * 0.15
+        tv_light.data.keyframe_insert("color", frame=scene_frame)
+        tv_light.data.keyframe_insert("energy", frame=scene_frame)
 
 
 def main():
@@ -447,7 +533,7 @@ def main():
     scene.view_settings.look = "None"
 
     collection = scene.collection
-    make_room(collection)
+    fire = make_room(collection)
     movie = lambda d: os.path.join(screens, f"{d}.mp4")  # noqa: E731
     tv, tv_screen = make_tv(collection, movie("tv"), frames, layout["tv"])
     host, host_screen = make_phone(collection, "Your phone", movie("host"), frames, layout["host"])
@@ -455,6 +541,7 @@ def main():
 
     cam_data = bpy.data.cameras.new("Camera")
     cam_data.lens = LENS_MM
+    cam_data.clip_start = 0.02  # close-ups of a phone are about 20 cm away
     cam_data.sensor_fit = "AUTO"
     cam_data.dof.use_dof = True
     cam_data.dof.aperture_fstop = APERTURE_FSTOP
@@ -463,14 +550,17 @@ def main():
     collection.objects.link(camera)
     scene.camera = camera
 
+    tv_light = make_tv_light(collection, tv_screen)
     bpy.context.view_layer.update()
-    targets = {
-        "tv": tv_screen.matrix_world.translation.copy(),
-        "host": host_screen.matrix_world.translation.copy(),
-        "guest": guest_screen.matrix_world.translation.copy(),
+    screens_by_device = {
+        "tv": (tv_screen, TV_SCREEN_W, TV_SCREEN_H),
+        "host": (host_screen, PHONE_SCREEN_W, PHONE_SCREEN_H),
+        "guest": (guest_screen, PHONE_SCREEN_W, PHONE_SCREEN_H),
     }
-    captions = make_captions(collection, camera, timeline, layout, args.font)
-    key_everything(camera, captions, targets, layout["look_at"], timeline, fps, frames)
+    captions, holder = make_captions(collection, camera, timeline, layout, args.font)
+    key_everything(
+        scene, camera, captions, holder, screens_by_device, layout, args.shape, timeline, fps, frames, fire, tv_light
+    )
 
     if args.save:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.save))
@@ -482,9 +572,6 @@ def main():
         return
 
     first, last = 0, frames - 1
-    if args.loop:
-        loop = timeline["loop"]
-        first, last = round(loop["start"] * fps), round(loop["end"] * fps) - 1
     if args.frames:
         a, _, b = args.frames.partition("-")
         first, last = int(a), int(b or a)

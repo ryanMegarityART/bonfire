@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -10,15 +11,22 @@ import {
 import path from "node:path";
 import type { Browser, Page } from "@playwright/test";
 import { STORY } from "./story";
-import { applyFrame, SIZES, stageHtml, type Layout } from "./stage";
+import {
+  applyState,
+  CAPTION_BAND,
+  SIZES,
+  stageHtml,
+  type Layout,
+} from "./stage";
 import {
   captionsVtt,
   checkTimeline,
   DEVICES,
-  frameAt,
   frameTimes,
-  type Device,
-  type Frame,
+  part,
+  stateAt,
+  type Rect,
+  type State,
   type Timeline,
 } from "./timeline";
 
@@ -29,6 +37,7 @@ import {
  *   public/video/bonfire-loop.{mp4,webm,jpg}              a short silent loop for elsewhere (a portfolio)
  *   docs/video/stills.jpg                                 a sheet of stills for review
  *   video-out/screens/{tv,host,guest}.mp4, timeline.json  each screen alone, for the 3D scene (docs/video.md)
+ *   video-out/screens-loop/…                              the same for the short loop
  */
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -38,13 +47,12 @@ const FPS = 30;
 export const BUDGET_BYTES = 1_950_000;
 /** Constant rate factors to try, best first, until a file fits the budget. */
 export const H264_CRF = [20, 22, 24, 26, 28, 30, 32];
-export const VP9_CRF = [32, 34, 36, 38, 40, 42, 44];
-/** The moment the posters show: the vote has just moved the song to the top. */
-const POSTER_AT = 15.9;
+/** The moment the posters show: the voted song has just climbed to the top on the TV. */
+const POSTER_AT = 17.6;
 
 declare global {
   interface Window {
-    applyFrame: typeof applyFrame;
+    applyState: typeof applyState;
   }
 }
 
@@ -58,16 +66,52 @@ function ffmpeg(args: string[]) {
   );
 }
 
-/** Every still each screen uses, so the stage can load them all before filming. */
-function imagesOf(timeline: Timeline): Record<Device, string[]> {
-  const images = {} as Record<Device, string[]>;
-  for (const d of DEVICES)
-    images[d] = [
-      ...new Set(
-        timeline.shots.filter((s) => s.device === d).map((s) => s.image),
-      ),
-    ];
-  return images;
+/** Every still and QR code, and each TV still's tiny copy for its glow, so the stage can load them all before filming. */
+function imagesOf(timeline: Timeline): string[] {
+  return [
+    ...new Set(
+      timeline.shots.flatMap((s) => [
+        s.image,
+        ...(s.scan ? [s.scan] : []),
+        ...(s.device === "tv" ? [`ambient-${s.image}`] : []),
+      ]),
+    ),
+  ];
+}
+
+/** A 32x18 copy of each TV still: stretched behind the TV, it is the soft light the picture casts. */
+function makeAmbients(timeline: Timeline, capture: string) {
+  for (const s of timeline.shots)
+    if (s.device === "tv")
+      ffmpeg([
+        "-i",
+        path.join(capture, s.image),
+        "-vf",
+        "scale=32:18:flags=area",
+        path.join(capture, `ambient-${s.image}`),
+      ]);
+}
+
+/** The average colour of `rect` in a still, as 0–255 RGB: the light what plays on the TV gives off. */
+export function averageColour(
+  file: string,
+  rect: Rect,
+): [number, number, number] {
+  const pixel = execFileSync("ffmpeg", [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-i",
+    file,
+    "-vf",
+    `crop=iw*${rect.w}:ih*${rect.h}:iw*${rect.x}:ih*${rect.y},scale=1:1:flags=area`,
+    "-f",
+    "rawvideo",
+    "-pix_fmt",
+    "rgb24",
+    "-",
+  ]);
+  return [pixel[0], pixel[1], pixel[2]];
 }
 
 async function openStage(
@@ -105,7 +149,7 @@ async function openStage(
   });
   await page.goto("http://stage.local/");
   await page.addScriptTag({
-    content: `window.applyFrame = ${applyFrame.toString()};`,
+    content: `window.applyState = ${applyState.toString()};`,
   });
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -116,37 +160,29 @@ async function openStage(
   return page;
 }
 
-async function show(page: Page, frame: Frame, layout: Layout) {
-  await page.evaluate(([f, dim]) => window.applyFrame(f, dim), [
-    frame,
-    layout === "wide" || layout === "tall",
+async function show(page: Page, state: State, layout: Layout) {
+  const band =
+    layout === "wide" || layout === "tall" ? CAPTION_BAND[layout] : 0;
+  await page.evaluate(([st, l, b]) => window.applyState(st, l, b), [
+    state,
+    layout,
+    band,
   ] as const);
-  // QR images in the scan are set on the fly; wait for them before the photo.
-  await page.evaluate(() =>
-    Promise.all(
-      [...document.querySelectorAll<HTMLImageElement>(".qr img")]
-        .filter((i) => i.getAttribute("src"))
-        .map((i) => i.decode().catch(() => undefined)),
-    ),
-  );
 }
 
-/** Films `layout` from `start` to `end` into numbered PNGs in `dir`. */
+/** Films the whole of `timeline` (already made to loop, see `part`) into numbered PNGs in `dir`. */
 async function film(
   browser: Browser,
   layout: Layout,
   timeline: Timeline,
   capture: string,
   dir: string,
-  start = 0,
-  end = timeline.duration,
 ) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const page = await openStage(browser, layout, timeline, capture);
-  const times = frameTimes(start, end, FPS);
-  for (const [i, t] of times.entries()) {
-    await show(page, frameAt(timeline, t, start, end), layout);
+  for (const [i, t] of frameTimes(timeline.duration, FPS).entries()) {
+    await show(page, stateAt(timeline, t), layout);
     await page.screenshot({
       path: path.join(dir, `${String(i).padStart(5, "0")}.png`),
     });
@@ -154,49 +190,105 @@ async function film(
   await page.close();
 }
 
-/** Encodes the PNGs in `dir` at the best quality that fits the budget; returns the file's size. */
+/** Each screen alone, every frame a key frame, and the timeline: textures for the Blender scene. */
+async function filmScreens(
+  browser: Browser,
+  timeline: Timeline,
+  capture: string,
+  frames: string,
+  out: string,
+) {
+  mkdirSync(out, { recursive: true });
+  for (const device of DEVICES) {
+    const dir = path.join(frames, device);
+    await film(browser, device, timeline, capture, dir);
+    ffmpeg([
+      "-framerate",
+      String(FPS),
+      "-i",
+      path.join(dir, "%05d.png"),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "medium",
+      "-crf",
+      "12",
+      "-g",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      path.join(out, `${device}.mp4`),
+    ]);
+  }
+  writeFileSync(
+    path.join(out, "timeline.json"),
+    JSON.stringify({ fps: FPS, ...timeline }, null, 2),
+  );
+}
+
+/**
+ * Encodes the PNGs in `dir` at the best quality that fits the budget; returns the file's size.
+ * H.264 steps its quality down until it fits. VP9 is slow, so it aims at the budget in two passes
+ * instead, a little lower each time it misses.
+ */
 function encode(dir: string, out: string, codec: "h264" | "vp9"): number {
   const input = ["-framerate", String(FPS), "-i", path.join(dir, "%05d.png")];
-  for (const crf of codec === "h264" ? H264_CRF : VP9_CRF) {
-    ffmpeg(
-      codec === "h264"
-        ? [
-            ...input,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryslow",
-            "-crf",
-            String(crf),
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            "-an",
-            out,
-          ]
-        : [
-            ...input,
-            "-c:v",
-            "libvpx-vp9",
-            "-b:v",
-            "0",
-            "-crf",
-            String(crf),
-            "-deadline",
-            "good",
-            "-cpu-used",
-            "1",
-            "-row-mt",
-            "1",
-            "-pix_fmt",
-            "yuv420p",
-            "-an",
-            out,
-          ],
-    );
-    const size = statSync(out).size;
-    if (size <= BUDGET_BYTES) return size;
+  if (codec === "h264") {
+    for (const crf of H264_CRF) {
+      ffmpeg([
+        ...input,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryslow",
+        "-crf",
+        String(crf),
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        "-an",
+        out,
+      ]);
+      const size = statSync(out).size;
+      if (size <= BUDGET_BYTES) return size;
+    }
+  } else {
+    const seconds =
+      readdirSync(dir).filter((f) => f.endsWith(".png")).length / FPS;
+    const log = path.join(dir, "vp9");
+    for (const share of [0.93, 0.85, 0.75]) {
+      const kbps = Math.floor((BUDGET_BYTES * 8 * share) / seconds / 1000);
+      const vp9 = [
+        "-c:v",
+        "libvpx-vp9",
+        "-b:v",
+        `${kbps}k`,
+        "-deadline",
+        "good",
+        "-row-mt",
+        "1",
+        "-pix_fmt",
+        "yuv420p",
+        "-an",
+        "-passlogfile",
+        log,
+      ];
+      ffmpeg([
+        ...input,
+        ...vp9,
+        "-pass",
+        "1",
+        "-cpu-used",
+        "4",
+        "-f",
+        "webm",
+        "/dev/null",
+      ]);
+      ffmpeg([...input, ...vp9, "-pass", "2", "-cpu-used", "1", out]);
+      const size = statSync(out).size;
+      if (size <= BUDGET_BYTES) return size;
+    }
   }
   throw new Error(
     `${path.basename(out)} does not fit in ${BUDGET_BYTES} bytes.`,
@@ -221,13 +313,21 @@ export async function renderAll(
   out: string,
 ) {
   checkTimeline(timeline);
+  makeAmbients(timeline, capture);
+  const whole = part(timeline, 0, timeline.duration);
+  const { start, end } = STORY.loop;
+  const loop = part(timeline, start, end);
   mkdirSync(PUBLIC, { recursive: true });
   const frames = path.join(out, "frames");
   const sizes: string[] = [];
 
-  for (const layout of ["wide", "tall"] as const) {
+  // VIDEO_LAYOUTS=wide: only the wide video, to look at a change sooner.
+  const layouts = (process.env.VIDEO_LAYOUTS ?? "wide,tall").split(",") as (
+    "wide" | "tall"
+  )[];
+  for (const layout of layouts) {
     const dir = path.join(frames, layout);
-    await film(browser, layout, timeline, capture, dir);
+    await film(browser, layout, whole, capture, dir);
     for (const [ext, codec] of [
       ["mp4", "h264"],
       ["webm", "vp9"],
@@ -277,9 +377,8 @@ export async function renderAll(
   ]);
 
   // The short loop, wide.
-  const { start, end } = STORY.loop;
   const loopDir = path.join(frames, "loop");
-  await film(browser, "wide", timeline, capture, loopDir, start, end);
+  await film(browser, "wide", loop, capture, loopDir);
   for (const [ext, codec] of [
     ["mp4", "h264"],
     ["webm", "vp9"],
@@ -293,34 +392,20 @@ export async function renderAll(
     path.join(PUBLIC, "bonfire-loop.jpg"),
   );
 
-  // Each screen alone, every frame a key frame, for the Blender scene to use as textures.
   if (process.env.VIDEO_SKIP_SCREENS !== "1") {
-    const screens = path.join(out, "screens");
-    mkdirSync(screens, { recursive: true });
-    for (const device of DEVICES) {
-      const dir = path.join(frames, device);
-      await film(browser, device, timeline, capture, dir);
-      ffmpeg([
-        "-framerate",
-        String(FPS),
-        "-i",
-        path.join(dir, "%05d.png"),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "12",
-        "-g",
-        "1",
-        "-pix_fmt",
-        "yuv420p",
-        path.join(screens, `${device}.mp4`),
-      ]);
-    }
-    writeFileSync(
-      path.join(screens, "timeline.json"),
-      JSON.stringify({ fps: FPS, ...timeline, loop: STORY.loop }, null, 2),
+    await filmScreens(
+      browser,
+      whole,
+      capture,
+      path.join(frames, "screens"),
+      path.join(out, "screens"),
+    );
+    await filmScreens(
+      browser,
+      loop,
+      capture,
+      path.join(frames, "screens-loop"),
+      path.join(out, "screens-loop"),
     );
   }
   if (process.env.VIDEO_KEEP_FRAMES !== "1")

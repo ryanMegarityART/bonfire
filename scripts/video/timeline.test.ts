@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { HOW_IT_WORKS_STEPS } from "../../src/lib/how-it-works";
 import { coverSvg, hashOf } from "./covers";
 import { STORY } from "./story";
 import {
+  cameraAt,
   captionsVtt,
   checkTimeline,
   DIMMED,
-  FADE,
-  frameAt,
+  ENTER_SECONDS,
+  fireAt,
   frameTimes,
-  LOOP_FADE,
+  LOOP_SECONDS,
+  part,
   stateAt,
   TAP_BEFORE,
   type Shot,
@@ -21,34 +24,68 @@ const shot = (s: Omit<Shot, "key" | "image"> & { image?: string }): Shot => ({
   ...s,
 });
 
+const moves = [
+  {
+    label: "B",
+    from: { x: 0, y: 0.6, w: 1, h: 0.1 },
+    to: { x: 0, y: 0.4, w: 1, h: 0.1 },
+  },
+];
+
 const timeline: Timeline = {
-  duration: 10,
+  duration: 12,
   shots: [
     shot({ device: "tv", at: 0 }),
+    shot({ device: "tv", at: 5, enter: "reorder", moves, glow: [200, 100, 0] }),
     shot({ device: "host", at: 0 }),
+    shot({ device: "host", at: 2, enter: "slide", tap: { x: 0.5, y: 0.8 } }),
     shot({ device: "guest", at: 0 }),
-    shot({ device: "host", at: 2, tap: { x: 0.5, y: 0.8 } }),
-    shot({ device: "guest", at: 4, image: "off.png", scan: "qr.png" }),
-    shot({ device: "guest", at: 6 }),
+    shot({
+      device: "guest",
+      at: 4,
+      image: "off.png",
+      scan: "qr.png",
+      enter: "dip",
+    }),
+    shot({ device: "guest", at: 6, enter: "rise" }),
+    shot({ device: "guest", at: 8, enter: "scroll", scroll: 0.2 }),
   ],
   captions: [{ from: 0, to: 5, text: "First" }],
   focus: [
     { at: 0, device: "tv" },
     { at: 3, device: null },
   ],
+  camera: [
+    { at: 0, view: { device: null } },
+    { at: 2, view: { device: "host", fill: 0.9 } },
+    { at: 7, view: { device: "tv", point: { x: 0.7, y: 0.4 } }, seconds: 2 },
+  ],
 };
 
 describe("stateAt", () => {
-  it("shows each screen's latest still, and fades from the one before", () => {
-    expect(stateAt(timeline, 1).screens.host.layers).toEqual([
-      { image: "host-0.png", opacity: 1 },
-    ]);
-    const mid = stateAt(timeline, 2 + FADE / 2).screens.host.layers;
-    expect(mid.map((l) => l.image)).toEqual(["host-0.png", "host-2.png"]);
-    expect(mid[1].opacity).toBeCloseTo(0.5);
-    expect(stateAt(timeline, 2 + FADE).screens.host.layers).toEqual([
-      { image: "host-2.png", opacity: 1 },
-    ]);
+  it("brings each still in its own way, over the one before, never mixing the two", () => {
+    const before = stateAt(timeline, 1).screens.host;
+    expect(before).toMatchObject({ previous: null, progress: 1 });
+    expect(before.current.image).toBe("host-0.png");
+    const sliding = stateAt(timeline, 2 + ENTER_SECONDS.slide / 2).screens.host;
+    expect(sliding.enter).toBe("slide");
+    expect(sliding.progress).toBeCloseTo(0.5);
+    expect(sliding.previous?.image).toBe("host-0.png");
+    expect(sliding.current.image).toBe("host-2.png");
+    const done = stateAt(timeline, 2 + ENTER_SECONDS.slide).screens.host;
+    expect(done).toMatchObject({ previous: null, progress: 1 });
+  });
+
+  it("moves the rows of a reordered queue, and only while it reorders", () => {
+    expect(stateAt(timeline, 5.3).screens.tv.moves).toEqual(moves);
+    expect(stateAt(timeline, 7).screens.tv.moves).toEqual([]);
+  });
+
+  it("scrolls by the measured distance", () => {
+    expect(stateAt(timeline, 8.1).screens.guest).toMatchObject({
+      enter: "scroll",
+      scroll: 0.2,
+    });
   });
 
   it("taps before the still it leads to changes, and lifts after", () => {
@@ -62,14 +99,13 @@ describe("stateAt", () => {
     expect(stateAt(timeline, 3).screens.host.tap).toBeNull();
   });
 
-  it("points the camera at a QR code, then fades into the page it opens", () => {
-    const scanning = stateAt(timeline, 5).screens.guest.scan;
-    expect(scanning).toMatchObject({ image: "qr.png", opacity: 1 });
-    expect(scanning!.progress).toBeGreaterThan(0);
-    expect(
-      stateAt(timeline, 6 + FADE / 2).screens.guest.scan?.opacity,
-    ).toBeCloseTo(0.5);
-    expect(stateAt(timeline, 7).screens.guest.scan).toBeNull();
+  it("points the camera at a QR code, then opens the page it leads to", () => {
+    const scanning = stateAt(timeline, 5).screens.guest.current;
+    expect(scanning.scan?.image).toBe("qr.png");
+    expect(scanning.scan!.progress).toBeGreaterThan(0);
+    const opening = stateAt(timeline, 6.2).screens.guest;
+    expect(opening.enter).toBe("rise");
+    expect(opening.previous?.scan?.image).toBe("qr.png");
   });
 
   it("dims the screens the eye should not be on", () => {
@@ -83,46 +119,105 @@ describe("stateAt", () => {
     expect(stateAt(timeline, 2).caption).toEqual({ text: "First", opacity: 1 });
     expect(stateAt(timeline, 5)).toMatchObject({ caption: null });
   });
+
+  it("lights the room with what plays on the TV, once it plays something", () => {
+    expect(stateAt(timeline, 1).glow).toBeNull();
+    expect(stateAt(timeline, 7).glow).toEqual([200, 100, 0]);
+  });
 });
 
-describe("frameAt", () => {
-  it("fades the end into the start, so the last frame matches the first", () => {
-    expect(frameAt(timeline, 5)).toHaveLength(1);
-    const last = frameAt(timeline, timeline.duration);
-    expect(last[1]).toEqual({ opacity: 1, state: stateAt(timeline, 0) });
-    const part = frameAt(timeline, 7, 2, 7);
-    expect(part[1].state).toEqual(stateAt(timeline, 2));
-    expect(frameAt(timeline, 7 - LOOP_FADE - 0.01, 2, 7)).toHaveLength(1);
+describe("cameraAt", () => {
+  it("moves calmly from one view to the next", () => {
+    expect(cameraAt(timeline, 1)).toEqual({
+      from: { device: null },
+      to: { device: null },
+      k: 1,
+    });
+    const moving = cameraAt(timeline, 2.5);
+    expect(moving.to.device).toBe("host");
+    expect(moving.k).toBeCloseTo(0.5);
+    expect(cameraAt(timeline, 8).k).toBeCloseTo(0.5);
+  });
+});
+
+describe("part", () => {
+  it("returns to its first frame at the end, so it loops", () => {
+    const whole = part(timeline, 0, timeline.duration);
+    const end = whole.duration;
+    expect(stateAt(whole, 0).screens).toEqual(stateAt(whole, end).screens);
+    expect(cameraAt(whole, end).to).toEqual(cameraAt(whole, 0).to);
+    expect(cameraAt(whole, end).k).toBe(1);
+    // It goes back through black, not by mixing two screens.
+    expect(stateAt(whole, end - LOOP_SECONDS + 0.1).screens.guest.enter).toBe(
+      "dip",
+    );
+  });
+
+  it("starts a short part from the stills shown at its start", () => {
+    const short = part(timeline, 6.5, 11.5);
+    expect(short.duration).toBe(5);
+    expect(stateAt(short, 0).screens.guest.current.image).toBe("guest-6.png");
+    expect(stateAt(short, 0).screens.tv.current.image).toBe("tv-5.png");
+    expect(stateAt(short, 5).screens).toEqual(stateAt(short, 0).screens);
+    expect(cameraAt(short, 5).to).toEqual(cameraAt(short, 0).to);
+  });
+
+  it("refuses to start, or turn back, while the camera is moving", () => {
+    expect(() => part(timeline, 2.5, 9)).toThrow(/camera is still moving/);
+    expect(() => part(timeline, 1, 8.5)).toThrow(/when the part turns back/);
   });
 
   it("films whole frames up to the end, without repeating the first", () => {
-    const times = frameTimes(0, 2, 30);
+    const times = frameTimes(2, 30);
     expect(times).toHaveLength(60);
-    expect(times[0]).toBe(0);
     expect(times.at(-1)).toBeCloseTo(2 - 1 / 30);
+  });
+
+  it("lets the firelight flicker, the same at both ends", () => {
+    expect(fireAt(0, 7)).toBeCloseTo(fireAt(7, 7));
+    expect(Math.abs(fireAt(0.9, 7) - fireAt(0, 7))).toBeGreaterThan(0.005);
   });
 });
 
 describe("the story", () => {
-  it("is a 20 to 30 second video in three or four captions, with a 6 to 8 second loop", () => {
+  const entries: [
+    string,
+    { device: Shot["device"]; at: number; enter?: Shot["enter"] },
+  ][] = Object.entries(STORY.shots);
+  const shots = entries.map(([key, s]) =>
+    shot({
+      ...s,
+      image: `${key}.png`,
+      ...(s.enter === "reorder" ? { moves } : {}),
+    }),
+  );
+  const story: Timeline = {
+    ...STORY,
+    shots: shots.sort((a, b) => a.at - b.at),
+  };
+
+  it("is a 20 to 30 second video in the app's own four steps, with a 6 to 8 second loop", () => {
     expect(STORY.duration).toBeGreaterThanOrEqual(20);
     expect(STORY.duration).toBeLessThanOrEqual(30);
-    expect(STORY.captions.length).toBeGreaterThanOrEqual(3);
-    expect(STORY.captions.length).toBeLessThanOrEqual(4);
-    for (const c of STORY.captions)
-      expect(c.text.split(" ").length).toBeLessThanOrEqual(7);
+    expect(STORY.captions.map((c) => c.text)).toEqual([...HOW_IT_WORKS_STEPS]);
     const loop = STORY.loop.end - STORY.loop.start;
     expect(loop).toBeGreaterThanOrEqual(6);
     expect(loop).toBeLessThanOrEqual(8);
   });
 
-  it("can be played: every screen starts at 0 and nothing changes in the closing fade", () => {
-    const shots = Object.entries(STORY.shots).map(([key, s]) =>
-      shot({ ...s, image: `${key}.png` }),
-    );
-    expect(() =>
-      checkTimeline({ ...STORY, shots: shots.sort((a, b) => a.at - b.at) }),
-    ).not.toThrow();
+  it("can be played, whole and as the loop", () => {
+    expect(() => checkTimeline(story)).not.toThrow();
+    expect(() => part(story, 0, STORY.duration)).not.toThrow();
+    expect(() => part(story, STORY.loop.start, STORY.loop.end)).not.toThrow();
+  });
+
+  it("goes in close on the screen that matters at each step", () => {
+    const on = (t: number) => cameraAt(story, t).to.device;
+    expect(on(2)).toBe("host");
+    expect(on(11.5)).toBe("guest");
+    expect(on(15)).toBe("guest");
+    expect(on(19.6)).toBe("tv");
+    expect(on(24)).toBeNull();
   });
 
   it("refuses a timeline a screen of which has no first still", () => {
