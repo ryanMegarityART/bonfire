@@ -321,10 +321,11 @@ export async function renderAll(
   const frames = path.join(out, "frames");
   const sizes: string[] = [];
 
-  // VIDEO_LAYOUTS=wide: only the wide video, to look at a change sooner.
-  const layouts = (process.env.VIDEO_LAYOUTS ?? "wide,tall").split(",") as (
-    "wide" | "tall"
-  )[];
+  // VIDEO_LAYOUTS=wide: only the wide video, to look at a change sooner. Empty: neither, only the loop
+  // and the stills (from the wide frames kept by VIDEO_KEEP_FRAMES).
+  const layouts = (process.env.VIDEO_LAYOUTS ?? "wide,tall")
+    .split(",")
+    .filter(Boolean) as ("wide" | "tall")[];
   for (const layout of layouts) {
     const dir = path.join(frames, layout);
     await film(browser, layout, whole, capture, dir);

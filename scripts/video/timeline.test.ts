@@ -157,6 +157,8 @@ describe("part", () => {
     expect(stateAt(whole, 0).screens).toEqual(stateAt(whole, end).screens);
     expect(cameraAt(whole, end).to).toEqual(cameraAt(whole, 0).to);
     expect(cameraAt(whole, end).k).toBe(1);
+    // Already at rest on the last frame filmed.
+    expect(cameraAt(whole, end - 1 / 30).k).toBe(1);
     // It goes back through black, not by mixing two screens.
     expect(stateAt(whole, end - LOOP_SECONDS + 0.1).screens.guest.enter).toBe(
       "dip",

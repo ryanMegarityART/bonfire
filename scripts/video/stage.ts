@@ -94,7 +94,8 @@ html,body{overflow:hidden;background:#120d0b;color:#f0eeee;
 .phone-body .screen{border-radius:36px}
 .rim{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
 .caption-band{position:absolute;left:0;right:0;top:0;display:grid;place-items:center;
-  background:linear-gradient(rgba(18,13,11,.92) 0%,rgba(18,13,11,.75) 65%,rgba(18,13,11,0) 100%)}
+  /* Solid behind the words, so no screen's words show through them; it fades only below. */
+  background:linear-gradient(#120d0b 0%,#120d0b 78%,rgba(18,13,11,0) 100%)}
 .caption{position:absolute;font-weight:750;letter-spacing:-.02em;text-align:center;line-height:1.1;opacity:0;
   text-shadow:0 2px 24px rgba(0,0,0,.6)}
 

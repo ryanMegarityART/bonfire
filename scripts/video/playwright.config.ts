@@ -14,7 +14,8 @@ export default defineConfig({
   testMatch: "*.video.ts",
   workers: 1,
   fullyParallel: false,
-  timeout: 20 * 60_000,
+  // Capture, then filming and encoding both shapes and the loop: about half an hour here.
+  timeout: 60 * 60_000,
   expect: { timeout: 15_000 },
   reporter: [["list"]],
   use: {

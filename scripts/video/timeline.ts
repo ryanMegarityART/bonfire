@@ -116,6 +116,9 @@ export interface Timeline {
 export const CAPTION_FADE = 0.35;
 /** How long the end takes to return to the start, so the loop has no jump. */
 export const LOOP_SECONDS = 0.8;
+/** The camera is back this long before a part ends. */
+export const SETTLE = 0.15;
+
 /** The TV's light eases from one picture's colour to the next over this long. */
 export const GLOW_SECONDS = 0.8;
 /** The colour of the light before the TV plays anything: the fire's. */
@@ -238,7 +241,8 @@ export function part(timeline: Timeline, start: number, end: number): Timeline {
     ...timeline.camera
       .filter((k) => k.at > start && k.at - start < back)
       .map((k) => ({ ...k, at: k.at - start })),
-    { at: back, view: still.to, seconds: LOOP_SECONDS },
+    // Back a few frames early, so the last frame is at rest where the first one is.
+    { at: back, view: still.to, seconds: LOOP_SECONDS - SETTLE },
   ];
   const lastMove = camera.at(-2)!;
   if (lastMove.at + (lastMove.seconds ?? CAMERA_SECONDS) > back + 1e-9)
