@@ -36,12 +36,18 @@ jobs:
       # Actions are pinned to commit SHAs: a tag can be moved to other code, a SHA cannot. To update,
       # take the new release's commit from `git ls-remote --tags https://github.com/actions/<name>`.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # The job token stays out of .git/config, where the project's own scripts could read it.
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
-      # The token is set on this step only, so the project's own scripts and tests never see it.
-      - run: npm ci
+      # The token is set on this step only, and no package scripts run while npm holds it, so the
+      # project's dependencies, scripts and tests never see it.
+      - run: npm ci --ignore-scripts
         env:
           NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Dependencies' install scripts (native builds, generated clients) run here, without the token.
+      - run: npm rebuild
       - run: npm run check
