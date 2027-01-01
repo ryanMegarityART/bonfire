@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { tvPage } from "./page";
 import { buildTvScript, GENERATED } from "../../scripts/tv-script.mjs";
 
 describe("the TV page's script", () => {
@@ -30,5 +31,23 @@ describe("the TV page's script", () => {
       "AbortController",
     ])
       expect(script, modern).not.toContain(modern);
+  });
+
+  it("styles the page with nothing an old TV browser lacks", () => {
+    const page = tvPage();
+    const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+    for (const modern of [
+      "gap:",
+      "aspect-ratio",
+      "inset:",
+      "clamp(",
+      "min(",
+      "max(",
+      ":focus-visible",
+      ":is(",
+      "translate:",
+      "scale:",
+    ])
+      expect(css, modern).not.toContain(modern);
   });
 });

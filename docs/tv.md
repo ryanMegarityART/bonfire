@@ -43,6 +43,41 @@ The remote: arrow keys move between buttons (also the old `Up`/`Down` key names)
 The only button is **Press OK to start the sound**, shown and focused when the TV will not start sound
 by itself; OK works wherever the focus is.
 
+The queue shows each song's cover, title, artist and who added it, like the phones (`src/tv/queue-list.ts`).
+A missing, broken or grey "no such picture" thumbnail leaves a music note. Rows keep their elements between
+polls, so pictures do not flicker.
+
+## The fire
+
+Low flames and embers along the bottom 16% of the playing screen (`src/tv/fire-markup.ts` is what it looks
+like, `src/tv/fire.ts` when it burns). It is ambience, so everything else comes first:
+
+- **Only in spare room.** It is measured against the text above it whenever the page changes: the part under
+  the player goes out when a long title and a notice need the space, the part under the queue with 4 songs
+  waiting. It is never over YouTube's player (and sits behind everything, `z-index: -1`).
+- **It says only what the page knows.** It burns while a song plays, rests as embers and a dim glow while
+  paused or empty, and lifts for 5 seconds as a song starts. It does not follow the beat: the page cannot hear
+  YouTube's sound.
+- **Cheap.** A few copies of one small pre-drawn picture (`public/tv/flames.webp`, from `src/tv/flames.svg`)
+  moved with transform and opacity only.
+- **The video matters more.** 8 seconds into a song, then every minute, it times 90 frames. If over 10% are
+  missed twice running it becomes a still, dim glow until the page is reloaded.
+- **Reduced motion** shows only the still glow. Nothing in it is bright and still, for burn-in.
+
+Measured in headless Chromium 1920x1080 with no graphics chip (all drawn by the processor) beside a 30 fps
+video, which is harsher than a TV's own compositor but not a real TV:
+
+| Processor allowed   | Page fps, no fire / fire | Video fps shown, no fire / fire | After the check      |
+| ------------------- | ------------------------ | ------------------------------- | -------------------- |
+| all of it           | 60 / 60                  | 30 / 30                         | keeps burning        |
+| page slowed 6 times | 60 / 60                  | 30 / 30                         | not run              |
+| 60% of one core     | 60 / 60                  | 30 / 30                         | keeps burning        |
+| 40% of one core     | 60 / 44                  | 30 / 25                         | still glow, 30 again |
+| 30% of one core     | 60 / 28                  | 30 / 19                         | still glow, 30 again |
+
+The fire uses about a quarter of a core there; the still glow uses nothing measurable. To repeat it, cap the
+whole browser: slowing only the page's thread (DevTools) does not slow the drawing.
+
 ## Safety
 
 - One player at a time: linking a TV moves the music there; the old player (phone, laptop or another
@@ -87,6 +122,7 @@ Everything above was checked in desktop Chromium at 1920x1080 and 1280x720 with 
 - whether YouTube's embedded player itself plays in those browsers (YouTube may need a newer engine
   than ours does), and how their autoplay rules behave;
 - whether a TV dims or sleeps during a long party (the page asks for a wake lock where it can);
-- what viewport each TV browser reports.
+- what viewport each TV browser reports;
+- how smoothly the fire runs beside YouTube's player on a TV's own chip.
 
 The quickest check: open `/tv` on the TV, scan with a phone, and play one song to its end.

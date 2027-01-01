@@ -76,9 +76,10 @@
         "/qa/host-remote",
         "/qa/tv-pair",
         "/qa/tv-play",
+        "/qa/tv-press",
         "/tv"
       ],
-      "maxRoutes": 16
+      "maxRoutes": 17
     }
   },
   "description": "Party rooms: one screen plays the music, guests add songs and vote from their phones."
