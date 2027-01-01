@@ -91,6 +91,27 @@ describeWithPostgres("DrizzleStore", (database) => {
     expect(await store.count()).toBe(5);
   });
 
+  it("makes room from whoever started the most, keeping each one's latest", async () => {
+    // Named by who started them and how long ago they changed.
+    for (const code of ["A1", "A2", "A3", "A4", "B1", "B2", "B9", "C9"]) {
+      await store.create(newParty(code, "h"), code[0]);
+      await age(code, Number(code[1]) * 1_000_000);
+    }
+    await store.create(newParty("UNKNOWN", "h"));
+    await age("UNKNOWN", 20_000_000);
+    const left = async () => {
+      const rows = await database().execute(
+        sql`select code from bonfire.rooms order by code`,
+      );
+      return rows.map((row) => row.code);
+    };
+    expect(await store.deleteCrowding(2, 1)).toBe(1);
+    expect(await left()).not.toContain("A4");
+    expect(await store.deleteCrowding(2, 10)).toBe(2);
+    expect(await left()).toEqual(["A1", "A2", "B1", "B2", "C9", "UNKNOWN"]);
+    expect(await store.deleteCrowding(2, 10)).toBe(0);
+  });
+
   it("remembers when members were last seen, without touching the party", async () => {
     await store.create(join(join(party, "a", "Ada"), "b", "Ben"));
     const [early, late] = [new Date(1_000), new Date(2_000)];

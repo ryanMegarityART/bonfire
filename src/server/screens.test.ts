@@ -3,13 +3,8 @@ import { ProviderRegistry, seededRng } from "@/core";
 import { testTrack } from "@/core/testing";
 import { parseYouTubeLink } from "@/core/youtube-link";
 import { createCleanupHandler } from "./cleanup";
-import {
-  ADDRESS_LIMITS,
-  createHttpApi,
-  MEMBER_LIMITS,
-  SCREEN_LOST_HEADER,
-  type HttpApi,
-} from "./http";
+import { createHttpApi, SCREEN_LOST_HEADER, type HttpApi } from "./http";
+import { LINK_LIMITS, MISS_LIMIT } from "./limits";
 import { createRoomService, PAIRING_TTL_MS, SCREEN_LOST_MS } from "./service";
 import { MemoryStore } from "./store";
 import { MemoryUsageStore } from "./usage-store";
@@ -217,17 +212,20 @@ describe("linking a TV", () => {
       isPlayer: true,
       onScreen: false,
     });
-    for (let i = 1; i < MEMBER_LIMITS.link.limit; i++)
+    for (let i = 0; i < LINK_LIMITS.party.limit; i++)
       expect((await other.link("000000")).status).toBe(404);
     expect((await other.link("000000")).status).toBe(429);
-    // Tries are counted by host seat: the first host, on the same Wi-Fi, can still link.
+    // Another host still can, and so can this one again once the count starts over.
     const next = new Browser();
     expect((await host.link((await next.pair()).body.code)).status).toBe(200);
+    clock += LINK_LIMITS.party.windowMs;
+    const { body } = await new Browser().pair();
+    expect((await other.link(body.code)).status).toBe(200);
   });
 
   it("does not let a guest use up the host's tries", async () => {
     const { host, guest, screenCode } = await setUp();
-    for (let i = 0; i < MEMBER_LIMITS.link.limit + 5; i++)
+    for (let i = 0; i < LINK_LIMITS.party.limit + 5; i++)
       expect((await guest.link("000000")).status).toBe(403);
     expect((await host.link(screenCode)).status).toBe(200);
   });
@@ -353,8 +351,7 @@ describe("a guesser on the party's Wi-Fi", () => {
     await host.link(pairCode);
     await collect(tv);
     const guesser = new Browser("198.51.100.7");
-    for (let i = 0; i < ADDRESS_LIMITS.miss.limit + 1; i++)
-      await guesser.view("ZZZZZZ");
+    for (let i = 0; i < MISS_LIMIT.limit + 1; i++) await guesser.view("ZZZZZZ");
     expect((await guesser.view("ZZZZZZ")).status).toBe(429);
     expect((await tv.view()).status).toBe(200);
   });

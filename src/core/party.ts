@@ -22,6 +22,8 @@ export const MAX_QUEUE = 100;
 export const MAX_MEMBERS = 100;
 /** Longest display name. */
 export const MAX_NAME_LENGTH = 20;
+/** How long a guest the host removed has to wait before the same browser may join again. */
+export const REJOIN_WAIT_MS = 10 * 60 * 1000;
 /** The player's loudest volume, and its default. */
 export const MAX_VOLUME = 100;
 
@@ -74,6 +76,14 @@ export interface Party {
   screen?: LinkedScreen | null;
   /** The player's volume, 0 to MAX_VOLUME; absent means MAX_VOLUME. */
   volume?: number;
+  /** Seats the host removed lately; each removal drops those older than REJOIN_WAIT_MS. Absent: none. */
+  removed?: RemovedSeat[];
+}
+
+/** A guest's seat the host took away, and when (epoch ms, server clock). */
+export interface RemovedSeat {
+  id: string;
+  at: number;
 }
 
 /** A screen that plays a party's music. It has its own seat: it can play, but it is no member and no host. */
@@ -86,6 +96,7 @@ export type PartyErrorCode =
   | "not-in-room"
   | "not-host"
   | "room-full"
+  | "removed"
   | "bad-name"
   | "duplicate"
   | "too-many-songs"
@@ -116,7 +127,7 @@ export type PartyCommand =
   /** `itemId` is the song the caller saw playing: if it has already moved on, nothing happens. */
   | { type: "advance"; itemId: string; reason: AdvanceReason }
   | { type: "remove"; itemId: string }
-  /** Takes a guest out of the party, with their waiting songs and votes. */
+  /** Takes a guest out of the party, with their waiting songs and votes, and keeps them out for REJOIN_WAIT_MS. */
   | { type: "remove-guest"; memberId: string }
   /** Moves the music to a linked screen, or with null back to the host's own browser. */
   | { type: "move-player"; screenId: string | null }
@@ -193,15 +204,40 @@ export function withoutGuest(party: Party, memberId: string): Party {
   };
 }
 
-/** Guests with no song playing or waiting and no votes: nothing is lost if one gives up their seat. */
-export function guestsWithoutSongsOrVotes(party: Party): Member[] {
+/** Notes that the host removed this seat, and forgets those removed long enough ago. */
+function withRemoved(party: Party, id: string, now: number): Party {
+  const recent = (party.removed ?? []).filter((r) => !mayRejoin(r, now));
+  return { ...party, removed: [...recent, { id, at: now }] };
+}
+
+const mayRejoin = (seat: RemovedSeat, now: number) =>
+  now - seat.at >= REJOIN_WAIT_MS;
+
+/** Throws "removed" when the host took `seatId` out of the party less than REJOIN_WAIT_MS ago. */
+export function checkMayRejoin(
+  party: Party,
+  seatId: string | null,
+  now: number,
+): void {
+  if (party.removed?.some((r) => r.id === seatId && !mayRejoin(r, now)))
+    throw new PartyError(
+      "removed",
+      `The host took you out of this party. You can join again ${REJOIN_WAIT_MS / 60_000} minutes after that.`,
+    );
+}
+
+/** Guests with no song playing or waiting. */
+export function guestsWithoutSongs(party: Party): Member[] {
   const songs = party.current ? [party.current, ...party.queue] : party.queue;
   return party.members.filter(
     ({ id }) =>
-      id !== party.hostId &&
-      !songs.some((item) => item.addedBy === id) &&
-      !party.queue.some((item) => item.votes[id]),
+      id !== party.hostId && !songs.some((item) => item.addedBy === id),
   );
+}
+
+/** Whether this member has voted on a waiting song. */
+export function hasVotes(party: Party, memberId: string): boolean {
+  return party.queue.some((item) => item.votes[memberId]);
 }
 
 /** Whether nothing has happened in this party yet: nobody joined, no songs, not started. */
@@ -364,9 +400,13 @@ function apply(
       const queue = party.queue.filter((i) => i.id !== command.itemId);
       return queue.length === party.queue.length ? party : { ...party, queue };
     }
-    case "remove-guest":
+    case "remove-guest": {
       requireHost(party, memberId);
-      return withoutGuest(party, command.memberId);
+      const without = withoutGuest(party, command.memberId);
+      return without === party
+        ? party
+        : withRemoved(without, command.memberId, now);
+    }
     case "move-player": {
       requireHost(party, memberId);
       const { screenId } = command;

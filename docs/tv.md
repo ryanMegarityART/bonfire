@@ -84,17 +84,16 @@ whole browser: slowing only the page's thread (DevTools) does not slow the drawi
   TV) stops at its next poll, and a TV the music has left can no longer report songs as ended.
 - Linking needs the host's seat. A guest who scans the TV is told only the host can, and the server
   refuses it anyway (403) without using up the code.
-- The TV code lives 10 minutes, works once, and tries are limited to 20 per 10 minutes per host seat,
-  counted only once the host's seat is checked, so a guest on the same Wi-Fi cannot use them up. The
-  code is used up only once the party has moved (if two phones use it at the same moment, the loser's
-  party moves back).
+- The TV code lives 10 minutes, works once, and wrong codes are limited in the database: by party, by address
+  and for everyone together (`LINK_LIMITS` in `src/server/limits.ts`). The last two are shared with strangers,
+  so they never refuse a host by themselves: each party always has a few tries of its own. Tries count only
+  once the host's seat is checked, so a guest cannot use them up, and a right code costs nothing. The code is
+  used up only once the party has moved (if two phones use it at the same moment, the loser's party moves
+  back).
 - The link page names the TV's code ("Only do this if the TV in front of you shows 482 193"). The TV's
   QR code adds `?via=tv`; without it the link may have come from anyone, so **Not now** is the main
   button.
   The phone asks "Play party KTBMRW on the TV?" first, and the TV then shows that party's code.
-  Left as it is: someone trying codes from many addresses could, rarely, land their party on a stranger's
-  TV that is waiting with a code (a hit is about one in a million per try for each waiting TV). It
-  takes nothing from anyone's party, and that TV's owner sees a party code they do not know.
 - The TV gets its own cookie (`bonfire_player_<code>`, signed for the player only): it can play, pause,
   report songs and let go, but it is no member and never holds the host's seat. That cookie counts as
   a seat for the wrong-code limit, so a guesser on the party's Wi-Fi cannot shut the TV out.

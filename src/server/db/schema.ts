@@ -20,6 +20,11 @@ export const rooms = bonfire.table(
     code: text("code").primaryKey(),
     version: integer("version").notNull().default(0),
     data: jsonb("data").$type<Party>().notNull(),
+    /**
+     * Keyed hash of the address that started the party, never the address itself; null when unknown. Only
+     * for sharing out places when all are taken.
+     */
+    creator: text("creator"),
     /** Where the player is in the current song. Saved without a new version, so polls stay cheap. */
     position: jsonb("position").$type<PlayPosition>(),
     createdAt: timestamp("created_at", { withTimezone: true })

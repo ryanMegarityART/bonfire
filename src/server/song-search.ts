@@ -12,7 +12,7 @@ export const SEARCH_CACHE_MS = DAY_MS;
  * One party, or one address, can only use a share of them. A search that fails is
  * given back.
  */
-export const SEARCH_BUDGET = { total: 90, party: 20, address: 40 } as const;
+export const SEARCH_BUDGET = { total: 90, party: 10, address: 15 } as const;
 
 /** Who is searching: the party's code, and the hashed client address (null when it is not limited). */
 export interface Searcher {

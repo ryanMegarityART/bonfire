@@ -1,4 +1,4 @@
-import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { and, eq, gt, gte, lte, sql } from "drizzle-orm";
 import type { Track } from "@/core";
 import type { Database } from "./db/client";
 import { counters, searches } from "./db/schema";
@@ -29,6 +29,20 @@ export class DrizzleUsageStore implements UsageStore {
       })
       .returning({ key: counters.key });
     return taken.length > 0;
+  }
+
+  async usedUp(key: string, limit: number, now: Date): Promise<boolean> {
+    const rows = await this.db
+      .select({ key: counters.key })
+      .from(counters)
+      .where(
+        and(
+          eq(counters.key, key),
+          gt(counters.expiresAt, now),
+          gte(counters.count, limit),
+        ),
+      );
+    return rows.length > 0;
   }
 
   async giveBack(key: string): Promise<void> {

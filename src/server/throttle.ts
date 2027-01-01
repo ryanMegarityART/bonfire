@@ -4,8 +4,6 @@ import { isIP } from "node:net";
 export interface Throttle {
   /** Records one hit for `key`; returns false when it is over the limit. */
   allow(key: string): boolean;
-  /** Whether `key` is at its limit now; records nothing. */
-  full(key: string): boolean;
 }
 
 /**
@@ -21,11 +19,6 @@ export function createThrottle(options: {
   const now = options.now ?? Date.now;
   const hits = new Map<string, number[]>();
   return {
-    full(key) {
-      const since = now() - options.windowMs;
-      const recent = (hits.get(key) ?? []).filter((at) => at > since);
-      return recent.length >= options.limit;
-    },
     allow(key) {
       const t = now();
       const recent = (hits.get(key) ?? []).filter(

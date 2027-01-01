@@ -1,0 +1,181 @@
+import { ApiError } from "./errors";
+import type { UsageStore } from "./usage-store";
+
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** At most `limit` uses per `windowMs`, which starts at the first use. */
+export interface Limit {
+  limit: number;
+  windowMs: number;
+}
+
+/**
+ * New parties per address. Mobile networks put many people behind one address, so an hour leaves room for
+ * neighbours; the day keeps one address from holding a large share of all parties.
+ */
+export const CREATE_LIMITS = {
+  hour: { limit: 20, windowMs: HOUR },
+  day: { limit: 60, windowMs: DAY },
+} as const satisfies Record<string, Limit>;
+
+/**
+ * New guests per party and address. A whole party may arrive at once from one Wi-Fi (`arrival`); after that
+ * they come in at a walking pace (`later`), so one address cannot quickly take every seat.
+ */
+export const JOIN_LIMITS = {
+  arrival: { limit: 60, windowMs: DAY },
+  later: { limit: 10, windowMs: 10 * MINUTE },
+} as const satisfies Record<string, Limit>;
+
+/**
+ * Wrong TV codes: six digits are only safe if guessing them is slow. `address` and `everyone` never refuse a
+ * host by themselves, because others share them: once either is used up, each party is down to `reserved`
+ * wrong codes of its own, which nobody else can use.
+ */
+export const LINK_LIMITS = {
+  party: { limit: 10, windowMs: DAY },
+  reserved: 3,
+  address: { limit: 20, windowMs: HOUR },
+  everyone: { limit: 300, windowMs: HOUR },
+} as const;
+
+/** Codes with no party, per address. The code is a party's only secret, so guessing has to be slow. */
+export const MISS_LIMIT: Limit = { limit: 60, windowMs: 10 * MINUTE };
+
+/** New TV codes per address: a TV asks for one every 10 minutes, so this leaves room for many of them. */
+export const PAIR_LIMIT: Limit = { limit: 60, windowMs: 10 * MINUTE };
+
+/** Takes back a use that came to nothing. Never throws: a use that stays counted does little harm. */
+export type Refund = () => Promise<void>;
+
+/**
+ * The abuse limits that must hold across servers, counted in the UsageStore. `address` is always the hashed
+ * client address, null when it is not limited (local development). Each throws ApiError "slow-down", with a
+ * message that says what to do next, when its limit is reached.
+ */
+export interface AbuseLimits {
+  /** Counts a new party. */
+  create(address: string | null): Promise<void>;
+  /** Counts a newcomer to party `code`; refund it when they did not get in. */
+  join(code: string, address: string | null): Promise<Refund>;
+  /** Counts a try at a TV code by the host of party `code`; refund it unless the code was wrong. */
+  link(code: string, address: string | null): Promise<Refund>;
+  /** Counts a new TV code. */
+  pair(address: string | null): Promise<void>;
+  /** Refuses an address that has asked for too many parties that do not exist; counts nothing. */
+  checkMisses(address: string | null): Promise<void>;
+  /** Counts a request for a party that does not exist. */
+  miss(address: string | null): Promise<void>;
+}
+
+const slowDown = (message: string) => new ApiError(429, "slow-down", message);
+
+const tooManyMisses = () =>
+  slowDown(
+    "Too many wrong party codes from this network. Check the code on the big screen and try again in 10 minutes, or switch between Wi-Fi and mobile data.",
+  );
+
+/** Builds the limits on top of `usage`. */
+export function createAbuseLimits(deps: {
+  usage: UsageStore;
+  now: () => number;
+}): AbuseLimits {
+  const { usage, now } = deps;
+
+  const take = (key: string, { limit, windowMs }: Limit) => {
+    const at = now();
+    return usage.take(key, limit, new Date(at), new Date(at + windowMs));
+  };
+
+  const refundOf =
+    (...keys: string[]): Refund =>
+    async () => {
+      for (const key of keys)
+        try {
+          await usage.giveBack(key);
+        } catch (error) {
+          console.error("could not give back a counted use:", error);
+        }
+    };
+
+  return {
+    async create(address) {
+      if (address === null) return;
+      if (!(await take(`create:${address}`, CREATE_LIMITS.hour)))
+        throw slowDown(
+          "A lot of parties have been started from this network. Try again in an hour, or switch between Wi-Fi and mobile data.",
+        );
+      if (!(await take(`create-day:${address}`, CREATE_LIMITS.day)))
+        throw slowDown(
+          "A lot of parties have been started from this network today. Try again tomorrow, or switch between Wi-Fi and mobile data.",
+        );
+    },
+
+    async join(code, address) {
+      if (address === null) return async () => {};
+      for (const [name, limit] of Object.entries(JOIN_LIMITS)) {
+        const key = `join:${code}:${name}:${address}`;
+        if (await take(key, limit)) return refundOf(key);
+      }
+      throw slowDown(
+        "A lot of people have just joined from this network. Try again in 10 minutes, or switch between Wi-Fi and mobile data.",
+      );
+    },
+
+    async link(code, address) {
+      const shared: [string, Limit][] = [
+        ["link:everyone", LINK_LIMITS.everyone],
+      ];
+      if (address !== null)
+        shared.push([`link:address:${address}`, LINK_LIMITS.address]);
+      const taken: string[] = [];
+      for (const [key, limit] of shared)
+        if (await take(key, limit)) taken.push(key);
+      const crowded = taken.length < shared.length;
+
+      const party = `link:party:${code}`;
+      const { limit, windowMs } = LINK_LIMITS.party;
+      if (
+        await take(party, {
+          limit: crowded ? LINK_LIMITS.reserved : limit,
+          windowMs,
+        })
+      )
+        return refundOf(party, ...taken);
+      // Refused before the code was looked at, so it uses up nothing that others share.
+      await refundOf(...taken)();
+      throw slowDown(
+        crowded
+          ? "There have been a lot of wrong TV codes. Try again in an hour. Until then, the music can play on this device."
+          : "Too many wrong TV codes for this party. Try again tomorrow, or start a new party and link the TV to that.",
+      );
+    },
+
+    async pair(address) {
+      if (address !== null && !(await take(`pair:${address}`, PAIR_LIMIT)))
+        throw slowDown(
+          "A lot of TV codes have been asked for from this network. Try again in 10 minutes.",
+        );
+    },
+
+    async checkMisses(address) {
+      if (
+        address !== null &&
+        (await usage.usedUp(
+          `miss:${address}`,
+          MISS_LIMIT.limit,
+          new Date(now()),
+        ))
+      )
+        throw tooManyMisses();
+    },
+
+    async miss(address) {
+      // Taken, not only checked before: requests sent at the same moment still meet the limit.
+      if (address !== null && !(await take(`miss:${address}`, MISS_LIMIT)))
+        throw tooManyMisses();
+    },
+  };
+}

@@ -216,7 +216,10 @@ test("the host removes a guest and ends the party", async ({ browser }) => {
   await expect(host.getByText("Guests (1)")).toBeVisible();
   await expectQueue(host, [TWO]);
   await expect(ada.getByText(/no longer in this party/)).toBeVisible();
+  // That phone has to wait; a fresh one may join with the code.
   await ada.getByRole("button", { name: "Join the party" }).click();
+  await expect(ada.getByText(/The host took you out/)).toBeVisible();
+  await joinParty(browser, code, "Cleo");
   await expect(host.getByText("Guests (2)")).toBeVisible();
 
   await host.getByRole("button", { name: "End party" }).click();

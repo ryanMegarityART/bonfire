@@ -30,6 +30,15 @@ describeWithPostgres("DrizzleUsageStore", (database) => {
     expect(await usage.take("k", 1, end, next)).toBe(false);
   });
 
+  it("tells when a count is used up, without counting", async () => {
+    expect(await usage.usedUp("k", 1, now)).toBe(false);
+    await usage.take("k", 2, now, end);
+    expect(await usage.usedUp("k", 2, now)).toBe(false);
+    expect(await usage.usedUp("k", 1, now)).toBe(true);
+    expect(await usage.usedUp("k", 1, end)).toBe(false);
+    expect(await usage.take("k", 2, now, end)).toBe(true);
+  });
+
   it("gives back one use, never more than were counted", async () => {
     await usage.giveBack("nothing counted");
     await usage.take("k", 2, now, end);
