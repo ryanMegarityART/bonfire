@@ -31,13 +31,17 @@ jobs:
       group: check-${{ github.repository }}-${{ github.head_ref || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
-      NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       NEXT_TELEMETRY_DISABLED: 1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Actions are pinned to commit SHAs: a tag can be moved to other code, a SHA cannot. To update,
+      # take the new release's commit from `git ls-remote --tags https://github.com/actions/<name>`.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
+      # The token is set on this step only, so the project's own scripts and tests never see it.
       - run: npm ci
+        env:
+          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run check
