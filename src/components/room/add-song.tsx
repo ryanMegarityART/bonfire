@@ -4,7 +4,7 @@ import { PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { FormError, TextField } from "@/components/ui/text-field";
-import { looksLikeLink, type Track } from "@/core";
+import { looksLikeLink, youTubeLinkTo, type Track } from "@/core";
 import { cn } from "@/lib/utils";
 import { Artwork } from "./artwork";
 
@@ -41,8 +41,15 @@ export function AddSong({
     setPending(true);
     setError(null);
     setAdded(false);
-    const problem = await add(link);
-    setPending(false);
+    let problem: string | null;
+    try {
+      problem = await add(link);
+    } catch (e) {
+      console.error("Adding a song failed:", e);
+      problem = "Couldn't add that song. Try again.";
+    } finally {
+      setPending(false);
+    }
     setError(problem);
     if (problem) return;
     setAdded(true);
@@ -130,7 +137,7 @@ export function AddSong({
         <Results
           tracks={tracks}
           pending={pending}
-          onPick={(track) => addLink(`https://youtu.be/${track.id}`)}
+          onPick={(track) => addLink(youTubeLinkTo(track.id))}
           onClose={() => setTracks(null)}
         />
       ) : null}
@@ -167,8 +174,11 @@ function Results({
   return (
     <>
       <div className="flex shrink-0 items-center justify-between gap-4">
-        <h3 className="text-lg font-bold" role="status">
-          {tracks.length ? "Results" : "Nothing found"}
+        <h3 className="text-lg font-bold">
+          {/* On a child: role="status" on the heading itself would replace its heading role. */}
+          <span role="status">
+            {tracks.length ? "Results" : "Nothing found"}
+          </span>
         </h3>
         <Button
           variant="ghost"

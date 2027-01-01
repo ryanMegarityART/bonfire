@@ -84,7 +84,10 @@ function Camera({ onFound, onClose }: ScannerProps) {
     const look = async () => {
       if (stopped || !video.current) return;
       try {
-        for (const { rawValue } of await detector.detect(video.current)) {
+        const codes = await detector.detect(video.current);
+        // Closed while this frame was being read: what it shows no longer counts.
+        if (stopped) return;
+        for (const { rawValue } of codes) {
           const found = screenCodeIn(rawValue);
           if (found) return done.current.onFound(found);
         }
@@ -105,11 +108,13 @@ function Camera({ onFound, onClose }: ScannerProps) {
         await video.current.play();
         void look();
       })
-      .catch(() =>
+      .catch(() => {
+        // Closing it also interrupts a camera that is starting, which is no problem to report.
+        if (stopped) return;
         done.current.onClose(
           "The camera isn't available. Type the code on the TV instead.",
-        ),
-      );
+        );
+      });
     return () => {
       stopped = true;
       clearTimeout(timer);
