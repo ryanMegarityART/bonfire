@@ -54,27 +54,42 @@ function lowest(elements: readonly HTMLElement[]): number {
 /**
  * Takes charge of the fire in the page. `stage` and `side` are the elements whose content it must stay clear
  * of, in the player's column and the queue's. While it burns it watches the frame rate now and then, and
- * turns into a still glow for good on a TV that cannot keep up: the video matters more.
+ * turns into a still glow for good on a TV that cannot keep up: the video matters more. Throws when a part of
+ * the fire's HTML is missing from the page.
  */
 export function tendFire(
   stage: readonly HTMLElement[],
   side: readonly HTMLElement[],
 ): Fire {
-  const element = (id: string) => document.getElementById(id) as HTMLElement;
+  const element = (id: string) => {
+    const found = document.getElementById(id);
+    if (!found)
+      throw new Error(
+        `the TV page has no element "#${id}" for the fire; put FIRE_HTML (src/tv/fire-markup.ts) in the page before calling tendFire`,
+      );
+    return found;
+  };
   const fire = element("fire");
   const underStage = element("fire-stage");
   const underSide = element("fire-side");
   let song: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let nextFrame = 0;
   let badLooks = 0;
 
-  const moves = () =>
-    song !== null &&
-    underStage.classList.contains("lit") &&
-    !fire.classList.contains("still");
+  /** Whether this TV shows flames at all: a weak one, or one asked for less motion, has only the still glow. */
+  const mayMove = () =>
+    !fire.classList.contains("still") &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /** Ends the wait for the next look, and a look already under way. */
+  const stopChecks = () => {
+    clearTimeout(timer);
+    cancelAnimationFrame(nextFrame);
+  };
 
   const checkIn = (ms: number) => {
-    clearTimeout(timer);
+    stopChecks();
     timer = setTimeout(look, ms);
   };
 
@@ -84,18 +99,23 @@ export function tendFire(
     let last: number | null = null;
     const frame = (now: number) => {
       // Out of sight or put out meanwhile: these frames say nothing about the fire.
-      if (document.hidden || !moves()) return checkIn(CHECK_AGAIN_MS);
+      if (
+        document.hidden ||
+        !underStage.classList.contains("lit") ||
+        !mayMove()
+      )
+        return checkIn(CHECK_AGAIN_MS);
       if (last !== null) gaps.push(now - last);
       last = now;
       if (gaps.length < FRAMES_PER_CHECK) {
-        requestAnimationFrame(frame);
+        nextFrame = requestAnimationFrame(frame);
         return;
       }
       badLooks = dropsFrames(gaps) ? badLooks + 1 : 0;
       if (badLooks >= 2) fire.classList.add("still");
       else checkIn(badLooks ? CONFIRM_CHECK_MS : CHECK_AGAIN_MS);
     };
-    requestAnimationFrame(frame);
+    nextFrame = requestAnimationFrame(frame);
   }
 
   fire.addEventListener("animationend", (event) => {
@@ -108,10 +128,12 @@ export function tendFire(
       const isNewSong = playing !== null;
       song = playing;
       fire.classList.toggle("burning", isNewSong);
-      if (isNewSong) {
-        fire.classList.add("lift");
-        if (!fire.classList.contains("still")) checkIn(FIRST_CHECK_MS);
-      } else clearTimeout(timer);
+      stopChecks();
+      if (!isNewSong) return;
+      // Without flames nothing would animate, so no "animationend" would ever take `lift` off again.
+      const moving = mayMove();
+      fire.classList.toggle("lift", moving);
+      if (moving) checkIn(FIRST_CHECK_MS);
     },
     fit() {
       const height = window.innerHeight;

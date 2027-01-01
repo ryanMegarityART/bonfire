@@ -33,6 +33,9 @@ describe("tending the fire", () => {
   let bottoms: { stage: number; side: number };
   let frameMs: number;
   let fire: Fire;
+  let reducedMotion: boolean;
+  /** Frames asked for and neither drawn nor cancelled yet. */
+  let waitingFrames: Set<unknown>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -40,8 +43,23 @@ describe("tending the fire", () => {
     frameMs = 16;
     let now = 0;
     vi.stubGlobal("innerHeight", 1000);
-    vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) =>
-      setTimeout(() => draw((now += frameMs)), frameMs),
+    reducedMotion = false;
+    vi.stubGlobal("matchMedia", () => ({ matches: reducedMotion }));
+    waitingFrames = new Set();
+    vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => {
+      const id = setTimeout(() => {
+        waitingFrames.delete(id);
+        draw((now += frameMs));
+      }, frameMs);
+      waitingFrames.add(id);
+      return id;
+    });
+    vi.stubGlobal(
+      "cancelAnimationFrame",
+      (id: ReturnType<typeof setTimeout>) => {
+        waitingFrames.delete(id);
+        clearTimeout(id);
+      },
     );
     document.body.innerHTML = `${FIRE_HTML}<p id="stage">Song</p><p id="side">Queue</p><p id="empty"></p>`;
     for (const id of ["stage", "side"] as const)
@@ -102,7 +120,10 @@ describe("tending the fire", () => {
     await vi.advanceTimersByTimeAsync(5_000 + 92 * 90);
     expect(has("fire", "still")).toBe(true);
     frameMs = 16;
+    $("fire").classList.remove("lift");
     fire.tend("b");
+    // Nothing would animate, so nothing would end the lift.
+    expect(has("fire", "lift")).toBe(false);
     await vi.advanceTimersByTimeAsync(300_000);
     expect(has("fire", "still")).toBe(true);
   });
@@ -120,5 +141,42 @@ describe("tending the fire", () => {
     frameMs = 90;
     await vi.advanceTimersByTimeAsync(300_000);
     expect(has("fire", "still")).toBe(false);
+  });
+
+  it("stops watching frames the moment the song pauses or ends", async () => {
+    fire.fit();
+    fire.tend("a");
+    await vi.advanceTimersByTimeAsync(8_000 + 10 * 16);
+    expect(waitingFrames.size).toBe(1);
+    fire.tend(null);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps one check going when a song resumes in the middle of one", async () => {
+    fire.fit();
+    fire.tend("a");
+    await vi.advanceTimersByTimeAsync(8_000 + 10 * 16);
+    fire.tend(null);
+    fire.tend("a");
+    // Only the wait for the new first look.
+    expect(waitingFrames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(8_000 + 10 * 16);
+    expect(waitingFrames.size).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("neither lifts nor watches frames where motion is reduced", () => {
+    reducedMotion = true;
+    fire.fit();
+    fire.tend("a");
+    expect(has("fire", "burning")).toBe(true);
+    expect(has("fire", "lift")).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("names the element the page lacks", () => {
+    $("fire-side").remove();
+    expect(() => tendFire([], [])).toThrow('"#fire-side"');
   });
 });
