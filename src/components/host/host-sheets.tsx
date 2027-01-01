@@ -136,7 +136,15 @@ export function HostSheets({
           <Invite code={view.code} layout="large" />
         ) : name === "tv" ? (
           <div className="grid gap-4">
-            <PlayOnTv code={view.code} link={host.onLink} />
+            <PlayOnTv
+              code={view.code}
+              link={async (screenCode) => {
+                const problem = await host.onLink(screenCode);
+                // Closed, not only hidden below: else it is back when the music returns to this phone.
+                if (!problem) sheet.close();
+                return problem;
+              }}
+            />
             {host.isPhone ? (
               <p className="text-sm text-muted-foreground">
                 On this phone, music plays only while this page is open. For the

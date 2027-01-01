@@ -160,6 +160,12 @@ test("a phone host moves the music to a TV, uses the phone as the remote, and ta
     .click();
   await expectPlaying(phone, THREE);
   await expect(phone.getByTestId("player")).toBeVisible();
+  // The sheet that sent the music to the TV stays closed, so the bar under it can be used.
+  await expect(phone.getByRole("dialog")).toHaveCount(0);
+  await phone.getByRole("button", { name: "More" }).click();
+  await expect(phone.getByRole("button", { name: "End party" })).toBeVisible();
+  await phone.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(phone.getByRole("dialog")).toHaveCount(0);
   await expect(tv.getByText(/The music moved to another screen/)).toBeVisible();
   await expect(tv.getByText("Waiting for the host’s phone…")).toBeVisible();
 
