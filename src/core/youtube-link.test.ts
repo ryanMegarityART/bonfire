@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseYouTubeLink } from "./youtube-link";
+import { looksLikeLink, parseYouTubeLink, youTubeLinkTo } from "./youtube-link";
 
 const ID = "dQw4w9WgXcQ";
 
@@ -21,6 +21,11 @@ describe("parseYouTubeLink", () => {
     `  https://youtu.be/${ID}\n`,
     `Listen to this! https://youtu.be/${ID} so good`,
     `HTTPS://YouTu.be/${ID}`,
+    `HTTP://www.youtube.com/watch?v=${ID}`,
+    `HTTP://M.YouTube.com/watch?v=${ID}`,
+    `m.youtube.com/watch?v=${ID}`,
+    `music.youtube.com/watch?v=${ID}`,
+    `https://m.youtube.com/shorts/${ID}`,
   ])("finds the id in %j", (text) => {
     expect(parseYouTubeLink(text)).toBe(ID);
   });
@@ -50,4 +55,28 @@ describe("parseYouTubeLink", () => {
   ])("refuses %j", (text) => {
     expect(parseYouTubeLink(text)).toBeNull();
   });
+});
+
+it.each([
+  ["https://youtu.be/dQw4w9WgXcQ", true],
+  ["youtube.com/playlist?list=PL123", true],
+  ["Listen to this https://example.com/song", true],
+  ["www.example.com", true],
+  ["m.youtube.com/watch?v=dQw4w9WgXcQ", true],
+  ["Music.YouTube.com/playlist?list=PL123", true],
+  ["HTTP://m.youtube.com/@somebody", true],
+  ["HTTP://example.com", true],
+  ["listen: youtu.be/dQw4w9WgXcQ", true],
+  ["youtube.com", false],
+  ["notyoutube.com/watch", false],
+  ["low tide marisol vega", false],
+  ["youtube", false],
+  ["AC/DC", false],
+  ["", false],
+])("tells a link from words to search for: %s", (text, expected) => {
+  expect(looksLikeLink(text)).toBe(expected);
+});
+
+it("makes links it can read back", () => {
+  expect(parseYouTubeLink(youTubeLinkTo(ID))).toBe(ID);
 });

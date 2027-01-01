@@ -79,11 +79,12 @@ test("a phone host moves the music to a TV, uses the phone as the remote, and ta
   await phone.getByRole("button", { name: "Start the music" }).click();
   await expectPlaying(phone, ONE);
   await expect(
-    phone.getByText(/Music plays only while this page is open/),
+    phone.getByText(/Plays only while this page is open/),
   ).toBeVisible();
 
   // A TV opens /tv and shows a code; the host types it and confirms, seeing the party's name.
   const { tv, code } = await openTv(browser, { blocksSound: true });
+  await phone.getByRole("button", { name: "TV", exact: true }).click();
   await phone
     .getByLabel("Code on the TV")
     .fill(`${code.slice(0, 3)} ${code.slice(3)}`);
@@ -188,6 +189,7 @@ test("a phone host moves the music to a TV, uses the phone as the remote, and ta
   await expectPlaying(tv, THREE);
 
   // Ending the party sends the TV back to a code.
+  await phone.getByRole("button", { name: "More" }).click();
   await phone.getByRole("button", { name: "End party" }).click();
   await phone
     .getByRole("alertdialog")

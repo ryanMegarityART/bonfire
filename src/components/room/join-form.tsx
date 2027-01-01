@@ -1,12 +1,15 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { FormError, TextField } from "@/components/ui/text-field";
 import { MAX_NAME_LENGTH } from "@/core";
+import { lastName, rememberName } from "@/lib/last-party";
 
-/** Shown on a party link before this phone has joined. */
+const noSubscription = () => () => {};
+
+/** Shown on a party link before this phone has joined, with the name it last used filled in. */
 export function JoinForm({
   code,
   join,
@@ -17,14 +20,18 @@ export function JoinForm({
   /** This phone was in the party and has lost its place, so say why the form is back. */
   wasIn?: boolean;
 }) {
-  const [name, setName] = useState("");
+  const remembered = useSyncExternalStore(noSubscription, lastName, () => "");
+  const [typed, setTyped] = useState<string | null>(null);
+  const name = typed ?? remembered;
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
-    setError(await join(name));
+    const problem = await join(name);
+    if (!problem) rememberName(name.trim());
+    setError(problem);
     setPending(false);
   }
 
@@ -43,7 +50,7 @@ export function JoinForm({
         <TextField
           label="Your name (optional)"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => setTyped(e.target.value)}
           maxLength={MAX_NAME_LENGTH}
           autoComplete="given-name"
         />

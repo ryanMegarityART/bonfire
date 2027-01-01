@@ -1,59 +1,40 @@
 "use client";
 
-import {
-  MonitorSmartphoneIcon,
-  PauseIcon,
-  PlayIcon,
-  SkipForwardIcon,
-  Trash2Icon,
-  TvIcon,
-  Volume1Icon,
-  Volume2Icon,
-} from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { ChevronRightIcon, TvIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { Brand } from "@/components/brand";
 import { HowItWorksOffer } from "@/components/how-it-works/how-it-works";
 import { AddSong } from "@/components/room/add-song";
 import { Notices } from "@/components/room/notices";
-import { SongRow } from "@/components/room/song-row";
-import { Button } from "@/components/ui/button";
-import { ConfirmButton } from "@/components/ui/confirm-button";
-import { FormError } from "@/components/ui/text-field";
+import { OverlayRegion } from "@/components/ui/overlay-region";
 import type { Track } from "@/core";
+import { useMedia } from "@/lib/use-media";
+import { cn } from "@/lib/utils";
 import type { PlaybackStatus } from "@/player/playback";
 import type { ClientCommand, RoomView } from "@/server/service";
+import { EndParty } from "./end-party";
 import { GuestList } from "./guest-list";
+import { HostQueue } from "./host-queue";
+import {
+  HostBar,
+  HostSheets,
+  useHostSheet,
+  type SheetName,
+} from "./host-sheets";
 import { Invite } from "./invite";
+import { NowPlaying } from "./now-playing";
+import { OnTheTv } from "./on-the-tv";
 import { PlayOnTv } from "./play-on-tv";
 import { PlayerElsewhere } from "./player-elsewhere";
+import { StartMusic, StartPanel } from "./start-panel";
 
-/**
- * The host's screen: player, what's playing, the way in, and the queue with the host's controls. Everything
- * sits beside or below the player, never over it (YouTube's terms). Once the music plays on a TV, the
- * player's place says so and this is the remote.
- */
-export function HostView({
-  view,
-  offline,
-  isPhone,
-  status,
-  player,
-  send,
-  add,
-  search,
-  onStart,
-  onTapToPlay,
-  onTakeOver,
-  onLink,
-  onPlayHere,
-  onEnd,
-}: {
+export interface HostViewProps {
   view: RoomView;
   offline: boolean;
   /** A phone, where the music stops when the page is left. */
   isPhone: boolean;
   status: PlaybackStatus;
-  /** The player's own element; only shown once the music has started. */
+  /** The player's own element; only given once the music has started here. */
   player: ReactNode;
   send: (command: ClientCommand) => Promise<string | null>;
   add: (link: string) => Promise<string | null>;
@@ -71,115 +52,190 @@ export function HostView({
   onPlayHere: () => Promise<string | null>;
   /** Ends the party for everyone. */
   onEnd: () => Promise<string | null>;
-}) {
-  const { current } = view;
+  /** A sheet open from the start, for QA pictures. */
+  initialSheet?: SheetName;
+}
+
+/** Room for the player and the queue side by side, with everything else open around them. */
+const WIDE = "(min-width: 64rem)";
+
+/**
+ * The host's screen: a player with the queue under it. A laptop shows everything at once; a phone keeps the
+ * player, the song and the queue on screen and opens the rest as sheets. Everything sits beside or below
+ * the player, never over it (YouTube's terms), and the player stays the same element throughout, so
+ * nothing here reloads it. Once the music plays on a TV, the player's place says so and this is the remote.
+ */
+export function HostView(props: HostViewProps) {
+  const { view, onTakeOver } = props;
+  const wide = useMedia(WIDE);
+  const player = view.onScreen || onTakeOver ? null : props.player;
 
   return (
-    <main className="safe-x safe-top safe-bottom mx-auto grid w-full max-w-[110rem] grid-cols-1 content-start gap-x-10 gap-y-6 lg:grid-rows-[auto_auto_1fr] lg:grid-cols-[minmax(0,1.65fr)_minmax(22rem,1fr)]">
-      <header className="flex items-center justify-between gap-4 lg:col-span-2">
+    <main
+      className={
+        wide
+          ? "safe-x safe-top safe-bottom mx-auto grid w-full max-w-[110rem] grid-cols-[minmax(0,1.65fr)_minmax(22rem,1fr)] grid-rows-[auto_auto_1fr] content-start gap-x-10 gap-y-6"
+          : cn(
+              // Exactly the screen's height: only the queue scrolls. When that is too little (a tiny screen,
+              // very large text), the parts keep their least heights and the page scrolls.
+              "safe-top mx-auto flex h-dvh w-full max-w-3xl flex-col gap-2 landscape:max-w-none",
+              // On its side, the player keeps the left half and everything else the right.
+              player &&
+                "landscape:grid landscape:grid-cols-2 landscape:grid-rows-[auto_1fr] landscape:gap-x-0",
+            )
+      }
+    >
+      <header
+        className={cn(
+          "flex shrink-0 items-center justify-between gap-4",
+          wide ? "col-span-2" : "safe-x",
+          !wide && player && "landscape:pr-0",
+        )}
+      >
         <Brand />
-        <p className="text-muted-foreground 2xl:text-xl">
+        <p className="text-right text-sm text-muted-foreground lg:text-base 2xl:text-xl">
+          {wide ? null : (
+            <span className="block font-bold tracking-widest text-foreground">
+              {view.code}
+            </span>
+          )}
           {view.guests === 1 ? "1 guest" : `${view.guests} guests`}
         </p>
       </header>
 
-      <div className="grid grid-cols-1 content-start gap-5">
-        <Notices notice={view.notice} offline={offline} />
-        {view.pauseReason === "failing" ? (
-          <p
-            role="alert"
-            className="rounded-lg border border-danger/60 bg-surface-raised px-4 py-3 text-lg"
-          >
-            {view.onScreen ? "The TV" : "This browser"} couldn&rsquo;t play the
-            last few songs, so the music is paused. Every song is still in the
-            queue. Press Resume to try again
-            {view.onScreen ? ", or play it on this phone instead." : "."}
-          </p>
+      {/* The player's place is the same one in both layouts, so turning a tablet does not reload it. */}
+      <div
+        className={
+          wide
+            ? "grid grid-cols-1 content-start gap-5"
+            : cn(
+                "safe-x shrink-0",
+                player
+                  ? "landscape:pr-0 landscape:pb-(--safe-bottom)"
+                  : "hidden",
+              )
+        }
+      >
+        {wide ? (
+          <>
+            <News {...props} />
+            <HowItWorksOffer />
+          </>
         ) : null}
-        <HowItWorksOffer />
-        {view.onScreen ? (
-          <OnTheTv
-            started={view.started}
-            lost={view.screenLost === true}
-            waiting={view.queue.length}
-            isPhone={isPhone}
-            onStart={onStart}
-            onPlayHere={onPlayHere}
-          />
-        ) : onTakeOver ? (
-          <PlayerElsewhere onTakeOver={onTakeOver} />
-        ) : (
-          (player ?? (
-            <StartPanel waiting={view.queue.length} onStart={onStart} />
-          ))
-        )}
-        {view.started ? (
-          <div className="grid grid-cols-1 gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="min-w-0 flex-1 basis-72">
-                <h1 className="line-clamp-2 text-2xl leading-tight font-bold break-words 2xl:text-4xl">
-                  {current ? current.track.title : "The queue is empty"}
-                </h1>
-                <p className="text-lg text-muted-foreground 2xl:text-2xl">
-                  {current
-                    ? `${current.track.artist ? `${current.track.artist}, ` : ""}added by ${current.yours ? "you" : current.addedBy}`
-                    : "The next song added plays straight away."}
-                </p>
-              </div>
-              {current && !onTakeOver ? (
-                <Controls view={view} currentId={current.id} send={send} />
-              ) : null}
-            </div>
-            <StatusLine status={status} onTapToPlay={onTapToPlay} />
-            {isPhone && !view.onScreen ? (
-              <p className="text-muted-foreground">
-                Music plays only while this page is open on this phone. For the
-                whole evening, play it on a TV or laptop.
-              </p>
-            ) : null}
+        {player ?? (wide ? <NoPlayer {...props} /> : null)}
+        {wide ? <BesideThePlayer {...props} /> : null}
+      </div>
+
+      {wide ? (
+        <Everything {...props} />
+      ) : (
+        <PhoneRegion {...props} hasPlayer={player !== null} />
+      )}
+    </main>
+  );
+}
+
+/** Whether the next step is getting people in: nobody has joined and nothing waits or plays. */
+const needsGuests = (view: RoomView) =>
+  view.guests === 0 && view.queue.length === 0 && !view.current;
+
+/** What the host should know now: a lost connection, a passed-over song, songs that keep failing. */
+function News({ view, offline }: HostViewProps) {
+  return (
+    <>
+      <Notices notice={view.notice} offline={offline} />
+      {view.pauseReason === "failing" ? (
+        <p
+          role="alert"
+          className="rounded-lg border border-danger/60 bg-surface-raised px-4 py-3 lg:text-lg"
+        >
+          {view.onScreen ? "The TV" : "This browser"} couldn&rsquo;t play the
+          last few songs, so the music is paused. Every song is still in the
+          queue. Press Resume to try again
+          {view.onScreen ? ", or play it on this phone instead." : "."}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** What stands in the player's place while there is none here. */
+function NoPlayer({
+  view,
+  isPhone,
+  onStart,
+  onPlayHere,
+  onTakeOver,
+}: HostViewProps) {
+  if (view.onScreen)
+    return (
+      <OnTheTv
+        started={view.started}
+        lost={view.screenLost === true}
+        waiting={view.queue.length}
+        isPhone={isPhone}
+        onStart={onStart}
+        onPlayHere={onPlayHere}
+      />
+    );
+  if (onTakeOver) return <PlayerElsewhere onTakeOver={onTakeOver} />;
+  return <StartPanel waiting={view.queue.length} onStart={onStart} />;
+}
+
+/** The laptop's left column under the player. */
+function BesideThePlayer({
+  view,
+  isPhone,
+  status,
+  send,
+  onTapToPlay,
+  onTakeOver,
+  onLink,
+}: HostViewProps) {
+  return (
+    <>
+      {view.started ? (
+        <NowPlaying
+          view={view}
+          controls={!onTakeOver}
+          compact={false}
+          status={status}
+          send={send}
+          onTapToPlay={onTapToPlay}
+        />
+      ) : null}
+      {view.onScreen ? null : (
+        <details className="group" open={isPhone}>
+          <summary className="flex min-h-12 w-fit cursor-pointer list-none items-center gap-2 rounded-lg text-lg font-bold outline-none focus-visible:ring-3 focus-visible:ring-ring/60 2xl:text-2xl [&::-webkit-details-marker]:hidden">
+            <ChevronRightIcon
+              aria-hidden
+              className="size-5 transition-transform group-open:rotate-90"
+            />
+            <TvIcon aria-hidden className="size-5" />
+            Play on a TV or laptop
+          </summary>
+          <div className="mt-2">
+            <PlayOnTv code={view.code} link={onLink} />
           </div>
-        ) : null}
-        {view.onScreen ? null : (
-          <PlayOnTv code={view.code} defaultOpen={isPhone} link={onLink} />
-        )}
-      </div>
+        </details>
+      )}
+    </>
+  );
+}
 
-      <div className="grid grid-cols-1 content-start gap-8 lg:row-span-2">
-        <Invite code={view.code} />
-        <section aria-labelledby="queue-title">
-          <h2 id="queue-title" className="text-xl font-bold 2xl:text-3xl">
-            Up next
-          </h2>
-          {view.queue.length ? (
-            <ol>
-              {view.queue.map((item) => (
-                <SongRow key={item.id} item={item}>
-                  <span className="min-w-6 text-center text-lg font-bold tabular-nums">
-                    <span className="sr-only">Score </span>
-                    {item.score}
-                  </span>
-                  <ConfirmButton
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Remove ${item.track.title}`}
-                    title="Remove this song?"
-                    description={`“${item.track.title}” leaves the queue, with its votes.`}
-                    confirmLabel="Remove"
-                    onConfirm={() => send({ type: "remove", itemId: item.id })}
-                  >
-                    <Trash2Icon aria-hidden />
-                  </ConfirmButton>
-                </SongRow>
-              ))}
-            </ol>
-          ) : (
-            <p className="mt-2 text-muted-foreground 2xl:text-xl">
-              Nothing waiting. Scan the code to add the first song.
-            </p>
-          )}
-        </section>
+/** The rest of the laptop's screen: the invitation and queue beside the player, the host's tools below. */
+function Everything({ view, send, add, search, onEnd }: HostViewProps) {
+  return (
+    <>
+      <div className="row-span-2 grid grid-cols-1 content-start gap-8">
+        <Invite code={view.code} layout="wide" />
+        <HostQueue
+          queue={view.queue}
+          scrolls={false}
+          empty="Nothing waiting. Scan the code to add the first song."
+          send={send}
+        />
       </div>
-
       <div className="grid grid-cols-1 content-start gap-6 border-t border-border pt-5">
         <AddSong
           add={add}
@@ -188,267 +244,104 @@ export function HostView({
         />
         <GuestList
           guests={view.guestList ?? []}
+          folded
           onRemove={(memberId) => send({ type: "remove-guest", memberId })}
         />
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border pt-5">
           <p className="min-w-0 flex-1 basis-60 text-muted-foreground">
             Left alone, a party ends by itself after 48 hours.
           </p>
-          <ConfirmButton
-            title="End the party?"
-            description="The music stops, everyone leaves, and the queue is gone for good."
-            confirmLabel="End party"
-            onConfirm={onEnd}
-          >
-            End party
-          </ConfirmButton>
+          <EndParty onEnd={onEnd} />
         </div>
       </div>
-    </main>
+    </>
   );
 }
 
-function StartPanel({
-  waiting,
-  onStart,
-}: {
-  waiting: number;
-  onStart: () => Promise<string | null>;
-}) {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <section className="grid aspect-video min-h-72 w-full content-center justify-items-center gap-4 rounded-xl border border-border bg-surface p-6 text-center">
-      <h1 className="text-3xl font-bold 2xl:text-5xl">Ready when you are</h1>
-      <p className="max-w-[44ch] text-lg text-muted-foreground 2xl:text-2xl">
-        {waiting
-          ? `${waiting === 1 ? "1 song is" : `${waiting} songs are`} waiting. The top one plays first.`
-          : "Let people scan the code and add songs, or start now and the first song plays when it arrives."}
-      </p>
-      <Button
-        variant="primary"
-        size="lg"
-        pending={pending}
-        className="2xl:min-h-20 2xl:px-10 2xl:text-3xl"
-        onClick={async () => {
-          setPending(true);
-          setError(await onStart());
-          setPending(false);
-        }}
-      >
-        {pending ? null : <PlayIcon aria-hidden />}
-        Start the music
-      </Button>
-      <FormError message={error} />
-      <p className="text-sm text-muted-foreground 2xl:text-base">
-        Have YouTube Premium? Sign in to YouTube in this browser first.
-      </p>
-    </section>
-  );
-}
+/**
+ * The phone's screen under the player (or all of it, while there is none): the song, the queue and the bar.
+ * Sheets and confirmations open inside it, so they never reach the player.
+ */
+function PhoneRegion({
+  hasPlayer,
+  ...props
+}: HostViewProps & { hasPlayer: boolean }) {
+  const { view, isPhone, status, send, onTapToPlay, onTakeOver, onStart } =
+    props;
+  const sheet = useHostSheet(props.initialSheet);
+  const sides = hasPlayer
+    ? "safe-x landscape:pl-5"
+    : // Without a player this is the whole width, on its side too.
+      "safe-x";
+  const lonely = needsGuests(view) && !view.onScreen && !onTakeOver;
 
-/** In the player's place while a TV plays the music: this browser is the remote. */
-function OnTheTv({
-  started,
-  lost,
-  waiting,
-  isPhone,
-  onStart,
-  onPlayHere,
-}: {
-  started: boolean;
-  /** The TV has not been heard from for a while. */
-  lost: boolean;
-  waiting: number;
-  isPhone: boolean;
-  onStart: () => Promise<string | null>;
-  onPlayHere: () => Promise<string | null>;
-}) {
-  const [pending, setPending] = useState<"start" | "back" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  async function run(
-    which: "start" | "back",
-    work: () => Promise<string | null>,
-  ) {
-    setPending(which);
-    setError(await work());
-    setPending(null);
-  }
   return (
-    <section
-      aria-labelledby="on-tv-title"
-      className="grid w-full content-center justify-items-start gap-4 rounded-xl border border-border bg-surface p-6 sm:min-h-72"
+    <OverlayRegion
+      className={cn(
+        "flex min-h-64 flex-1 flex-col",
+        hasPlayer &&
+          "landscape:col-start-2 landscape:row-span-2 landscape:row-start-1",
+      )}
     >
-      <TvIcon aria-hidden className="size-10 text-secondary" />
-      <h2 id="on-tv-title" className="text-3xl font-bold 2xl:text-5xl">
-        {lost ? "The TV isn’t answering" : "Playing on the TV"}
-      </h2>
-      <p
-        role={lost ? "alert" : undefined}
-        className="max-w-[44ch] text-lg text-muted-foreground 2xl:text-2xl"
-      >
-        {lost
-          ? "It may be switched off, asleep or off the Wi-Fi. Play the music here so the party carries on, or check the TV."
-          : started
-            ? "This is the remote. The TV shows the code for guests to join."
-            : waiting
-              ? `The TV is ready. ${waiting === 1 ? "1 song is" : `${waiting} songs are`} waiting; the top one plays first.`
-              : "The TV is ready and shows the code for guests to join."}
-      </p>
-      <div className="flex flex-wrap gap-3">
-        {started || lost ? null : (
-          <Button
-            variant="primary"
-            size="lg"
-            pending={pending === "start"}
-            onClick={() => run("start", onStart)}
-          >
-            {pending === "start" ? null : <PlayIcon aria-hidden />}
-            Start the music
-          </Button>
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col gap-3",
+          sides,
+          !hasPlayer && "landscape:flex-row landscape:gap-6",
         )}
-        <Button
-          size="lg"
-          variant={lost ? "primary" : undefined}
-          pending={pending === "back"}
-          onClick={() => run("back", onPlayHere)}
-        >
-          {pending === "back" ? null : <MonitorSmartphoneIcon aria-hidden />}
-          {isPhone ? "Play on this phone instead" : "Play here instead"}
-        </Button>
-      </div>
-      <FormError message={error} />
-    </section>
-  );
-}
-
-/** How much one press of Quieter or Louder changes the TV's volume. */
-const VOLUME_STEP = 10;
-
-function Controls({
-  view,
-  currentId,
-  send,
-}: {
-  view: RoomView;
-  currentId: string;
-  send: (command: ClientCommand) => Promise<string | null>;
-}) {
-  const [pending, setPending] = useState<
-    "pause" | "skip" | "quieter" | "louder" | null
-  >(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function run(
-    which: "pause" | "skip" | "quieter" | "louder",
-    command: ClientCommand,
-  ) {
-    setPending(which);
-    setError(await send(command));
-    setPending(null);
-  }
-
-  return (
-    <div className="grid gap-2">
-      <div className="flex gap-3">
-        <Button
-          size="lg"
-          pending={pending === "pause"}
-          onClick={() => run("pause", { type: "pause", paused: !view.paused })}
-        >
-          {view.paused ? <PlayIcon aria-hidden /> : <PauseIcon aria-hidden />}
-          {view.paused ? "Resume" : "Pause"}
-        </Button>
-        <Button
-          size="lg"
-          pending={pending === "skip"}
-          onClick={() =>
-            run("skip", {
-              type: "advance",
-              itemId: currentId,
-              reason: "skipped",
-            })
-          }
-        >
-          <SkipForwardIcon aria-hidden />
-          Skip
-        </Button>
-      </div>
-      {view.onScreen ? (
-        <div
-          role="group"
-          aria-label={`TV volume ${view.volume}%`}
-          className="flex items-center gap-3"
-        >
-          <Button
-            size="icon"
-            aria-label="Quieter"
-            pending={pending === "quieter"}
-            disabled={view.volume <= 0}
-            onClick={() =>
-              run("quieter", {
-                type: "volume",
-                level: Math.max(0, view.volume - VOLUME_STEP),
-              })
-            }
-          >
-            {pending === "quieter" ? null : <Volume1Icon aria-hidden />}
-          </Button>
-          <span className="min-w-14 text-center text-lg font-bold tabular-nums">
-            {view.volume}%
-          </span>
-          <Button
-            size="icon"
-            aria-label="Louder"
-            pending={pending === "louder"}
-            disabled={view.volume >= 100}
-            onClick={() =>
-              run("louder", {
-                type: "volume",
-                level: Math.min(100, view.volume + VOLUME_STEP),
-              })
-            }
-          >
-            {pending === "louder" ? null : <Volume2Icon aria-hidden />}
-          </Button>
+      >
+        {hasPlayer ? null : (
+          <div className="shrink-0 landscape:flex-1">
+            {lonely && !view.started ? (
+              <Invite code={view.code} layout="large" />
+            ) : (
+              <NoPlayer {...props} />
+            )}
+          </div>
+        )}
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          <HowItWorksOffer onWatch={() => sheet.show("how")} />
+          <News {...props} />
+          {view.started ? (
+            <NowPlaying
+              view={view}
+              controls={!onTakeOver}
+              compact
+              status={status}
+              send={send}
+              onTapToPlay={onTapToPlay}
+            />
+          ) : null}
+          {isPhone && view.current && hasPlayer ? (
+            <p className="text-sm text-muted-foreground">
+              Plays only while this page is open.
+            </p>
+          ) : null}
+          {!lonely ? (
+            <HostQueue
+              queue={view.queue}
+              scrolls
+              empty="Nothing waiting. Add a song, or let your guests."
+              send={send}
+            />
+          ) : view.started ? (
+            <Invite code={view.code} layout="small" />
+          ) : (
+            <div className="grid gap-2">
+              <StartMusic onStart={onStart} variant="outline" />
+            </div>
+          )}
         </div>
-      ) : null}
-      <FormError message={error} />
-    </div>
-  );
-}
-
-/** What the player needs the host to know; silent while all is well. */
-function StatusLine({
-  status,
-  onTapToPlay,
-}: {
-  status: PlaybackStatus;
-  onTapToPlay: () => void;
-}) {
-  if (status.kind === "needs-tap")
-    return (
-      <div className="flex flex-wrap items-center gap-4">
-        <Button variant="primary" size="lg" onClick={onTapToPlay}>
-          <PlayIcon aria-hidden />
-          Turn the sound on
-        </Button>
-        <p className="min-w-0 flex-1 basis-60 text-muted-foreground">
-          No sound yet? Browsers wait for a tap after a reload.
-        </p>
       </div>
-    );
-  if (status.kind === "unplayable")
-    return (
-      <p role="alert" className="text-lg text-danger">
-        This one can&rsquo;t be played here. Moving on…
-      </p>
-    );
-  if (status.kind === "broken")
-    return (
-      <p role="alert" className="text-lg text-danger">
-        {status.message}
-      </p>
-    );
-  return null;
+      <div
+        className={cn(
+          "shrink-0 border-t border-border py-1 pb-[max(0.25rem,var(--safe-bottom))]",
+          sides,
+        )}
+      >
+        <HostBar onTv={view.onScreen} sheet={sheet} />
+      </div>
+      <HostSheets sheet={sheet} className={sides} host={props} />
+    </OverlayRegion>
+  );
 }
