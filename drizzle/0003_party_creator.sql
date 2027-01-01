@@ -1,0 +1,1 @@
+ALTER TABLE "bonfire"."rooms" ADD COLUMN "creator" text;

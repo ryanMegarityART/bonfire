@@ -47,8 +47,11 @@ export interface PartyStore {
    * null when there is no such party, or it has not changed since `since` (it has expired).
    */
   pulse(code: string, since: Date): Promise<PartyPulse | null>;
-  /** Inserts a new party at version 0; false when the code is taken. */
-  create(party: Party): Promise<boolean>;
+  /**
+   * Inserts a new party at version 0; false when the code is taken. `creator` is the hashed address that
+   * started it, null when unknown.
+   */
+  create(party: Party, creator?: string | null): Promise<boolean>;
   /** Saves `party` if the stored version is still `expectedVersion`; the new version, or null on a conflict. */
   save(expectedVersion: number, party: Party): Promise<number | null>;
   /** How many parties are stored. */
@@ -62,6 +65,12 @@ export interface PartyStore {
    * looked at by a member since `before`, stalest first; returns how many.
    */
   deleteUnused(before: Date, limit: number): Promise<number>;
+  /**
+   * Deletes at most `limit` parties of addresses that started more than `keep` of those stored: from the
+   * address with the most first, and its least recently changed first. Each address keeps its `keep` most
+   * recently changed ones, and parties with no known creator stay. Returns how many.
+   */
+  deleteCrowding(keep: number, limit: number): Promise<number>;
   /** Records that these members' browsers were here at `at`. Skips ids that are not in the party (any more). */
   markSeen(code: string, memberIds: string[], at: Date): Promise<void>;
   /**
@@ -102,6 +111,7 @@ export class MemoryStore implements PartyStore {
   private readonly rows = new Map<string, StoredParty>();
   private readonly seen = new Map<string, Map<string, Date>>();
   private readonly positions = new Map<string, PlayPosition>();
+  private readonly creators = new Map<string, string>();
   private readonly pairings = new Map<string, Pairing>();
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -124,8 +134,9 @@ export class MemoryStore implements PartyStore {
       : null;
   }
 
-  async create(party: Party) {
+  async create(party: Party, creator: string | null = null) {
     if (this.rows.has(party.code)) return false;
+    if (creator !== null) this.creators.set(party.code, creator);
     this.put(party, 0);
     return true;
   }
@@ -144,6 +155,7 @@ export class MemoryStore implements PartyStore {
     this.rows.delete(code);
     this.seen.delete(code);
     this.positions.delete(code);
+    this.creators.delete(code);
   }
 
   async deleteIdle(before: Date) {
@@ -164,6 +176,25 @@ export class MemoryStore implements PartyStore {
       .slice(0, limit);
     for (const [code] of unused) await this.delete(code);
     return unused.length;
+  }
+
+  async deleteCrowding(keep: number, limit: number) {
+    const held = new Map<string, { code: string; at: number }[]>();
+    for (const [code, creator] of this.creators) {
+      const at = this.rows.get(code)!.updatedAt.getTime();
+      held.set(creator, [...(held.get(creator) ?? []), { code, at }]);
+    }
+    const crowding = [...held.values()]
+      .flatMap((parties) =>
+        parties
+          .sort((a, b) => b.at - a.at)
+          .slice(keep)
+          .map((party) => ({ ...party, held: parties.length })),
+      )
+      .sort((a, b) => b.held - a.held || a.at - b.at)
+      .slice(0, limit);
+    for (const { code } of crowding) await this.delete(code);
+    return crowding.length;
   }
 
   async markSeen(code: string, memberIds: string[], at: Date) {

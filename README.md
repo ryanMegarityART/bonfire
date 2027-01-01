@@ -37,16 +37,18 @@ the party.
   React. One player at a time: the host links a TV with its 6-digit code (10 minutes, once only, host's
   seat needed); the TV gets a player-only seat in its own cookie, never the host's
 
-Limits: 5 waiting songs per guest (none for the host), 100 songs and 100 people per party, 200 parties at
-once. A party untouched for 48 hours has expired; when all 200 places are taken, parties that were never used
-(no guests, no songs, not started, not open for 30 minutes) make room first. In a full party, a guest with no
-songs or votes gives up their seat after 5 minutes away.
+Limits: 5 waiting songs per guest (none for the host), 100 songs and 100 people per party, 1000 parties at
+once. A party untouched for 48 hours has expired; when all places are taken, parties that were never used (no
+guests, no songs, not started, not open for 30 minutes) make room first, then the least recently changed party
+of the address that started the most (each address always keeps its latest 3). In a full party, a guest with
+no songs gives up their seat after 5 minutes away, or 30 if they have voted. A guest the host removed can join
+again from the same browser after 10 minutes.
 
-Counted in the database, for all servers together: 10 new parties an hour per address, and searches per UTC
-day (90 in all, 40 per address, 20 per party; results are shared for a day and cost nothing again). Addresses
-are stored only as keyed hashes, and the daily cleanup deletes expired ones. The other per-address and
-per-guest rate limits are counted in each server's memory, so on Vercel they damp bursts rather than enforce
-a total.
+Counted in the database, for all servers together (`src/server/limits.ts`): new parties, new guests, wrong TV
+codes, wrong party codes and new TV codes, and searches per UTC day (90 in all, 15 per address, 10 per party;
+results are shared for a day and cost nothing again). Addresses are stored only as keyed hashes, and the daily
+cleanup deletes expired ones. The other per-address and per-guest rate limits are counted in each server's
+memory, so on Vercel they damp bursts rather than enforce a total.
 
 ```sh
 npm ci

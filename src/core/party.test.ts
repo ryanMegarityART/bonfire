@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   applyCommand,
-  guestsWithoutSongsOrVotes,
+  checkMayRejoin,
+  guestsWithoutSongs,
+  hasVotes,
   isUnused,
   join,
   MAX_MEMBERS,
   MAX_QUEUE,
   MAX_WAITING_PER_GUEST,
   newParty,
+  REJOIN_WAIT_MS,
   viewFor,
   withoutScreen,
   type Party,
@@ -302,6 +305,19 @@ describe("removing a guest", () => {
     expect(() => run(p, ["a", add("w")])).toThrow("Join the party first.");
   });
 
+  it("keeps that seat out for a while, and nobody else", () => {
+    const p = run(party(), ["h", remove("a")]);
+    const tryAgain = (who: string | null, at: number) => () =>
+      checkMayRejoin(p, who, at);
+    expect(tryAgain("a", NOW + REJOIN_WAIT_MS - 1)).toThrow(/took you out/);
+    expect(tryAgain("a", NOW + REJOIN_WAIT_MS)).not.toThrow();
+    for (const other of ["b", "new", null])
+      expect(tryAgain(other, NOW)).not.toThrow();
+    // Old removals are forgotten when the next one is noted, so the party does not grow.
+    const later = applyCommand(p, "h", remove("b"), NOW + REJOIN_WAIT_MS);
+    expect(later.removed?.map((r) => r.id)).toEqual(["b"]);
+  });
+
   it("is for the host only, and never removes the host", () => {
     const p = party();
     expect(() => run(p, ["a", remove("b")])).toThrow("Only the host");
@@ -321,12 +337,13 @@ describe("removing a guest", () => {
 });
 
 it("knows which guests have a song or a vote in play", () => {
-  const free = (p: Party) => guestsWithoutSongsOrVotes(p).map((m) => m.id);
+  const free = (p: Party) => guestsWithoutSongs(p).map((m) => m.id);
   expect(free(party())).toEqual(["a", "b"]);
   const p = run(party(), ["a", add("x")]);
   expect(free(p)).toEqual(["b"]);
   expect(free(run(p, ["h", { type: "start" }]))).toEqual(["b"]);
-  expect(free(run(p, ["b", vote("x", -1)]))).toEqual([]);
+  expect(hasVotes(p, "b")).toBe(false);
+  expect(hasVotes(run(p, ["b", vote("x", -1)]), "b")).toBe(true);
 });
 
 it("calls a party unused until someone joins, adds a song or starts it", () => {

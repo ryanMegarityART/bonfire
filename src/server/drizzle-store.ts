@@ -58,10 +58,10 @@ export class DrizzleStore implements PartyStore {
     );
   }
 
-  async create(party: Party): Promise<boolean> {
+  async create(party: Party, creator: string | null = null): Promise<boolean> {
     const inserted = await this.db
       .insert(rooms)
-      .values({ code: party.code, data: party })
+      .values({ code: party.code, data: party, creator })
       .onConflictDoNothing()
       .returning({ code: rooms.code });
     return inserted.length > 0;
@@ -130,6 +130,27 @@ export class DrizzleStore implements PartyStore {
       .delete(rooms)
       .where(inArray(rooms.code, stalest))
       .returning({ code: rooms.code });
+    return deleted.length;
+  }
+
+  async deleteCrowding(keep: number, limit: number): Promise<number> {
+    // Matching updated_at too, which Postgres rechecks after a wait, leaves alone a party saved just now.
+    const deleted = await this.db.execute(sql`
+      with held as (
+        select code, updated_at,
+          count(*) over (partition by creator) as held,
+          row_number() over (partition by creator order by updated_at desc, code) as place
+        from ${rooms}
+        where creator is not null
+      ), crowding as (
+        select code, updated_at from held
+        where place > ${keep}
+        order by held desc, updated_at
+        limit ${limit}
+      )
+      delete from ${rooms} using crowding
+      where ${rooms.code} = crowding.code and ${rooms.updatedAt} = crowding.updated_at
+      returning ${rooms.code}`);
     return deleted.length;
   }
 

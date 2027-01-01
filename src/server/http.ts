@@ -3,6 +3,7 @@ import { PartyError, type PartyErrorCode } from "@/core";
 import { SCREEN_LOST_HEADER } from "@/lib/api-headers";
 import { normalizeRoomCode } from "@/lib/room-code";
 import { ApiError } from "./errors";
+import { createAbuseLimits, type Refund } from "./limits";
 import { readTextLimited, TooLargeError } from "./read-limited";
 import {
   playerCookieName,
@@ -35,33 +36,22 @@ const MINUTE = 60 * 1000;
 /**
  * Requests allowed per client address. A whole party on one Wi-Fi shares an address, so polling leaves
  * room for 100 phones. Counted in each server instance's memory: on Vercel they damp bursts rather than
- * enforce a total. The hard limits (parties, members, songs) are checked against the database.
+ * enforce a total. What must hold across servers is counted in the database (limits.ts), and so are
+ * parties, members and songs.
  */
 export const ADDRESS_LIMITS = {
-  /** Everyone at a party may arrive at once, from one address. */
+  /** Tries at joining, let in or not; who gets in is counted by JOIN_LIMITS. */
   join: { limit: 150, windowMs: 10 * MINUTE },
   view: { limit: 3600, windowMs: MINUTE },
   command: { limit: 600, windowMs: MINUTE },
   add: { limit: 60, windowMs: MINUTE },
   search: { limit: 30, windowMs: MINUTE },
-  /** Codes with no party. The code is a party's only secret, so guessing has to be slow. */
-  miss: { limit: 60, windowMs: 10 * MINUTE },
-  /** New TV codes: a TV asks for one every 10 minutes, so this leaves room for a house full of them. */
-  pair: { limit: 30, windowMs: 10 * MINUTE },
 } as const;
-
-/** Parties one address may start, counted in the database so it holds across servers. */
-export const CREATE_LIMIT = { limit: 10, windowMs: 60 * MINUTE } as const;
 
 /** Requests allowed per member, on top of the address limits, for the calls that reach YouTube. */
 export const MEMBER_LIMITS = {
   add: { limit: 12, windowMs: MINUTE },
   search: { limit: 8, windowMs: MINUTE },
-  /**
-   * Tries at a TV code, right or wrong, by host seat: six digits are only safe if guessing them is slow.
-   * Counted only once the host's seat is checked, so a guest on the same Wi-Fi cannot use them up.
-   */
-  link: { limit: 20, windowMs: 10 * MINUTE },
 } as const;
 
 export { SCREEN_LOST_HEADER };
@@ -109,6 +99,7 @@ const PARTY_ERROR_STATUS: Record<PartyErrorCode, number> = {
   "not-host": 403,
   "bad-name": 400,
   "room-full": 409,
+  removed: 403,
   duplicate: 409,
   "too-many-songs": 409,
   "queue-full": 409,
@@ -193,23 +184,7 @@ export function createHttpApi(
           .digest("base64url");
   };
 
-  const limitCreate = async (request: Request) => {
-    const address = addressHash(request);
-    if (address === null) return;
-    const at = new Date(now());
-    const allowed = await config.usage.take(
-      `create:${address}`,
-      CREATE_LIMIT.limit,
-      at,
-      new Date(at.getTime() + CREATE_LIMIT.windowMs),
-    );
-    if (!allowed)
-      throw new ApiError(
-        429,
-        "slow-down",
-        "That's a lot of new parties. Try again in an hour.",
-      );
-  };
+  const limits = createAbuseLimits({ usage: config.usage, now });
 
   const limitAddress = (
     name: keyof typeof ADDRESS_LIMITS,
@@ -273,19 +248,13 @@ export function createHttpApi(
       const code = roomCode(raw);
       const memberId = memberIdFrom(request, code);
       const seated = Boolean(memberId || screenIdFrom(request, code));
-      const key = addressKey(request);
-      if (!seated && key !== null && byAddress.miss.full(key)) throw slowDown();
+      if (!seated) await limits.checkMisses(addressHash(request));
       try {
         return await work(code, memberId);
       } catch (error) {
         // A browser with a seat is not guessing: its party has ended, as it has for everyone on that Wi-Fi.
-        if (
-          !seated &&
-          key &&
-          error instanceof ApiError &&
-          error.code === "no-room"
-        )
-          byAddress.miss.allow(key);
+        if (!seated && error instanceof ApiError && error.code === "no-room")
+          await limits.miss(addressHash(request));
         throw error;
       }
     });
@@ -308,20 +277,27 @@ export function createHttpApi(
   return {
     create: (request) =>
       guard(async () => {
-        await limitCreate(request);
-        const { code, memberId, view } = await service.create();
+        const address = addressHash(request);
+        await limits.create(address);
+        const { code, memberId, view } = await service.create(address);
         return withSeat(view, code, memberId);
       }),
 
     join: (request, raw) =>
       forParty(request, raw, async (code, memberId) => {
-        const seat = await service.join(
-          code,
-          parseJoin(await readJson(request)),
-          memberId,
-          () => limitAddress("join", request),
-        );
-        return withSeat(seat.view, code, seat.memberId);
+        const name = parseJoin(await readJson(request));
+        let refund: Refund = async () => {};
+        try {
+          const seat = await service.join(code, name, memberId, async () => {
+            limitAddress("join", request);
+            refund = await limits.join(code, addressHash(request));
+          });
+          return withSeat(seat.view, code, seat.memberId);
+        } catch (error) {
+          // A full party or a name that will not do: nobody new got in.
+          await refund();
+          throw error;
+        }
       }),
 
     view: (request, raw) =>
@@ -390,7 +366,7 @@ export function createHttpApi(
 
     pair: (request) =>
       guard(async () => {
-        limitAddress("pair", request);
+        await limits.pair(addressHash(request));
         const { code, screenId, expiresAt } = await service.pair();
         // Twice the code's life: a screen linked in the code's last moment still collects its seat.
         const token = signSeatToken(
@@ -456,11 +432,24 @@ export function createHttpApi(
     link: (request, raw) =>
       forMember(request, raw, async (code, memberId) => {
         const screenCode = parseScreenCode(await readJson(request));
-        return json(
-          await service.linkScreen(code, memberId, screenCode, () =>
-            limitMember("link", memberId),
-          ),
-        );
+        let refund: Refund = async () => {};
+        try {
+          const view = await service.linkScreen(
+            code,
+            memberId,
+            screenCode,
+            async () => {
+              refund = await limits.link(code, addressHash(request));
+            },
+          );
+          await refund();
+          return json(view);
+        } catch (error) {
+          // Only a wrong code counts, not a server that was too busy to move the music.
+          if (!(error instanceof ApiError && error.code === "no-screen"))
+            await refund();
+          throw error;
+        }
       }),
   };
 }

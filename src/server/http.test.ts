@@ -2,24 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_MEMBERS,
   ProviderRegistry,
+  REJOIN_WAIT_MS,
   seededRng,
   type LookupResult,
+  type Rng,
 } from "@/core";
 import { testTrack } from "@/core/testing";
 import { parseYouTubeLink } from "@/core/youtube-link";
 import { ROOM_IDLE_LIMIT_MS } from "./cleanup";
-import {
-  ADDRESS_LIMITS,
-  CREATE_LIMIT,
-  createHttpApi,
-  MEMBER_LIMITS,
-  type HttpApi,
-} from "./http";
+import { createHttpApi, MEMBER_LIMITS, type HttpApi } from "./http";
+import { CREATE_LIMITS, JOIN_LIMITS, MISS_LIMIT } from "./limits";
 import {
   createRoomService,
   MARK_SEEN_EVERY_MS,
   SEAT_IDLE_MS,
   UNUSED_LIMIT_MS,
+  VOTER_IDLE_MS,
   type RoomView,
 } from "./service";
 import {
@@ -34,6 +32,7 @@ let clock: number;
 let store: MemoryStore;
 let usage: MemoryUsageStore;
 let ids: number;
+let rng: Rng;
 let lookups: string[];
 let answer: LookupResult | null;
 let api: HttpApi;
@@ -51,7 +50,7 @@ function build(options: { search?: SongSearch; maxRooms?: number } = {}) {
       },
     }),
     search: options.search ?? null,
-    rng: seededRng(7),
+    rng,
     now: () => clock,
     newId: () => `id-${++ids}`,
     sleep: async () => {},
@@ -71,6 +70,7 @@ beforeEach(() => {
   store = new MemoryStore(() => clock);
   usage = new MemoryUsageStore();
   ids = 0;
+  rng = seededRng(7);
   lookups = [];
   answer = null;
   api = build();
@@ -382,7 +382,7 @@ describe("expiry and the cap on parties", () => {
   });
 
   it("counts the parties an address starts across servers", async () => {
-    const { limit, windowMs } = CREATE_LIMIT;
+    const { limit, windowMs } = CREATE_LIMITS.hour;
     for (let i = 0; i < limit; i++) {
       api = build();
       expect((await new Browser("", "1.1.1.1").create()).status).toBe(200);
@@ -443,7 +443,7 @@ describe("ending a party", () => {
 });
 
 describe("removing a guest", () => {
-  it("takes their place, songs and votes, and lets them join afresh", async () => {
+  it("takes their place, songs and votes, and keeps that seat out for a while", async () => {
     const { host, guest } = await party();
     await guest.add("a");
     const [ada] = (await host.view()).body.guestList;
@@ -459,6 +459,12 @@ describe("removing a guest", () => {
     clock += MARK_SEEN_EVERY_MS;
     await guest.view();
     expect((await store.lastSeen(host.code)).get(ada.id)).toEqual(seen);
+    const again = await guest.join("Ada");
+    expect(again.status).toBe(403);
+    expect(again.body.error.message).toMatch(/host took you out.*10 minutes/);
+    // Joining afresh with the code stays open, and so does this browser after the wait.
+    expect((await new Browser(host.code).join("Ada")).status).toBe(200);
+    clock += REJOIN_WAIT_MS;
     expect((await guest.join("Ada")).body.you.name).toBe("Ada");
   });
 });
@@ -468,7 +474,11 @@ describe("a full party", () => {
   async function full() {
     const host = new Browser();
     await host.create();
-    const guests = await arrive(host.code, MAX_MEMBERS - 1, "1.1.1.1");
+    const { limit } = JOIN_LIMITS.arrival;
+    const guests = [
+      ...(await arrive(host.code, limit, "1.1.1.1")),
+      ...(await arrive(host.code, MAX_MEMBERS - 1 - limit, "3.3.3.3")),
+    ];
     return { host, guests, late: new Browser(host.code, "2.2.2.2") };
   }
 
@@ -492,6 +502,19 @@ describe("a full party", () => {
       expect((await guest.view()).body.you).not.toBeNull();
     expect((await host.view()).body.guests).toBe(MAX_MEMBERS - 1);
     expect((await new Browser(host.code, "2.2.2.2").join()).status).toBe(409);
+  });
+
+  it("gives up the seat of a guest who only voted after a longer while", async () => {
+    const { guests, late } = await full();
+    const [singer, voter, ...here] = guests;
+    const { body } = await singer.add("a");
+    await voter.command({ type: "vote", itemId: body.queue[0].id, vote: 1 });
+    clock += VOTER_IDLE_MS;
+    for (const guest of here) await guest.view();
+    clock += 1000;
+    expect((await late.join("Late")).status).toBe(200);
+    expect((await voter.view()).body.you).toBeNull();
+    expect((await singer.view()).body.you).not.toBeNull();
   });
 
   it("gives guests from before seats were recorded time to be seen", async () => {
@@ -545,7 +568,7 @@ describe("guessing codes", () => {
     const guest = new Browser(host.code, "1.1.1.1");
     await guest.join("Ada");
     const guesser = new Browser("BCDFGH", "1.1.1.1");
-    const { limit, windowMs } = ADDRESS_LIMITS.miss;
+    const { limit, windowMs } = MISS_LIMIT;
     for (let i = 0; i < limit; i++) {
       const guess = i % 2 ? guesser.view() : guesser.join();
       expect((await guess).status).toBe(404);

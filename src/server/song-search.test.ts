@@ -63,7 +63,7 @@ it("rests for a party that has had its share, and not for the others", async () 
 
 it("gives one address a share too, however many parties it has", async () => {
   await spend(SEARCH_BUDGET.party, by("A", "home"));
-  await spend(SEARCH_BUDGET.party, by("B", "home"));
+  await spend(SEARCH_BUDGET.address - SEARCH_BUDGET.party, by("B", "home"));
   await expect(songs.search("x", by("C", "home"))).rejects.toMatchObject(
     resting,
   );
@@ -92,7 +92,7 @@ it("gives a search back when the service fails", async () => {
 
 it("takes nothing from the total or the party for a search it refuses", async () => {
   await spend(SEARCH_BUDGET.party, by("A", "home"));
-  await spend(SEARCH_BUDGET.party, by("B", "home"));
+  await spend(SEARCH_BUDGET.address - SEARCH_BUDGET.party, by("B", "home"));
   for (let i = 0; i < SEARCH_BUDGET.total; i++) {
     const who = i % 2 ? by("A", "elsewhere") : by("C", "home");
     await expect(songs.search(`no ${i}`, who)).rejects.toMatchObject(resting);

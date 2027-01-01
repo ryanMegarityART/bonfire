@@ -12,6 +12,8 @@ export interface UsageStore {
     now: Date,
     expiresAt: Date,
   ): Promise<boolean>;
+  /** Whether `limit` uses of `key` have been counted by `now`; counts nothing. */
+  usedUp(key: string, limit: number, now: Date): Promise<boolean>;
   /**
    * Takes back one use of `key` that came to nothing. Does nothing when none are
    * counted. Put the period in the key (such as the date), so it cannot reach into the next one.
@@ -45,6 +47,13 @@ export class MemoryUsageStore implements UsageStore {
     if (counter.count >= limit) return false;
     counter.count++;
     return true;
+  }
+
+  async usedUp(key: string, limit: number, now: Date) {
+    const counter = this.counters.get(key);
+    return Boolean(
+      counter && counter.expiresAt > now && counter.count >= limit,
+    );
   }
 
   async giveBack(key: string) {

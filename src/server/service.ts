@@ -1,7 +1,9 @@
 import {
   applyCommand,
   checkCanAdd,
-  guestsWithoutSongsOrVotes,
+  checkMayRejoin,
+  guestsWithoutSongs,
+  hasVotes,
   join,
   MAX_MEMBERS,
   newParty,
@@ -111,16 +113,26 @@ export interface ServiceDeps {
  * Most parties stored at once, across all servers: keeps the shared database small if someone scripts
  * creates. Counting and creating are separate steps, so a burst can pass it by a few.
  */
-export const MAX_ROOMS = 200;
+export const MAX_ROOMS = 1000;
 
 /**
- * At the cap, a new party takes the place of the stalest one that was never used and that nobody has had
- * open for this long. A party with guests or songs always keeps its full 48 hours.
+ * At the cap, a new party first takes the place of the stalest one that was never used and that nobody has
+ * had open for this long.
  */
 export const UNUSED_LIMIT_MS = 30 * 60 * 1000;
 
+/**
+ * At the cap with no unused party left, a new one takes the place of the least recently changed party of the
+ * address that started the most. Every address keeps this many, so an ordinary host's party always has its
+ * full 48 hours.
+ */
+export const KEPT_PER_CREATOR = 3;
+
 /** In a full party, a guest with no songs or votes gives up their seat after this long without polling. */
 export const SEAT_IDLE_MS = 5 * 60 * 1000;
+
+/** The same for a guest who has voted but has no songs: their votes count for a good while after they left. */
+export const VOTER_IDLE_MS = 30 * 60 * 1000;
 
 /** How often a member's polls are written down: often enough for SEAT_IDLE_MS, without a write per poll. */
 export const MARK_SEEN_EVERY_MS = 60 * 1000;
@@ -151,17 +163,19 @@ const LOOKUP_ERRORS: Record<LookupFailure, ApiError> = {
 
 /** The party API, independent of HTTP. Throws ApiError or PartyError with a message for the person. */
 export interface RoomService {
-  /** Creates a party hosted by a new member. */
-  create(): Promise<{ code: string; memberId: string; view: RoomView }>;
+  /** Creates a party hosted by a new member. `creator` is the caller's hashed address, if known. */
+  create(
+    creator?: string | null,
+  ): Promise<{ code: string; memberId: string; view: RoomView }>;
   /**
    * Joins as a guest, name optional. A browser that is already a member gets its place back; `admit`
-   * (the rate limit) runs once, and only for newcomers.
+   * (the rate limit) runs once, and only for newcomers. Someone the host removed has to wait a while.
    */
   join(
     code: string,
     name: string,
     memberId: string | null,
-    admit?: () => void,
+    admit?: () => Promise<void>,
   ): Promise<{ memberId: string; view: RoomView }>;
   /**
    * The party as this member sees it, or `Unchanged` when it is still at version `since`. `screenId` is the
@@ -214,7 +228,7 @@ export interface RoomService {
     code: string,
     memberId: string | null,
     screenCode: string,
-    admit?: () => void,
+    admit?: () => Promise<void>,
   ): Promise<RoomView>;
 }
 
@@ -330,11 +344,17 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     const over = (await store.count()) - (deps.maxRooms ?? MAX_ROOMS) + 1;
     if (over <= 0) return;
     const unusedSince = new Date(now() - UNUSED_LIMIT_MS);
-    if ((await store.deleteUnused(unusedSince, over)) < over)
+    const unused = await store.deleteUnused(unusedSince, over);
+    if (unused >= over) return;
+    const crowding = await store.deleteCrowding(
+      KEPT_PER_CREATOR,
+      over - unused,
+    );
+    if (unused + crowding < over)
       throw new ApiError(
         503,
         "too-many-rooms",
-        "There are too many parties going right now. Try again later.",
+        "There are too many parties going right now. Try again in a few minutes.",
       );
   }
 
@@ -380,11 +400,12 @@ export function createRoomService(deps: ServiceDeps): RoomService {
   }
 
   /**
-   * A full party with one seat freed, if a guest without songs or votes has been away long enough. Never
-   * throws: when it cannot tell who is away, everyone stays and the party is simply full.
+   * A full party with one seat freed, if a guest without songs has been away long enough: first those
+   * without votes, then those who only voted. Never throws: when it cannot tell who is away, everyone stays
+   * and the party is simply full.
    */
   async function freeSeat(party: Party): Promise<Party> {
-    const candidates = guestsWithoutSongsOrVotes(party);
+    const candidates = guestsWithoutSongs(party);
     let seen: Map<string, Date>;
     try {
       seen = await store.lastSeen(party.code);
@@ -404,19 +425,25 @@ export function createRoomService(deps: ServiceDeps): RoomService {
         console.error(`could not note who is in party ${party.code}:`, error),
       );
     const [longestAway] = candidates
-      .map(({ id }) => ({ id, at: seen.get(id)?.getTime() ?? Infinity }))
-      .filter(({ at }) => at < now() - SEAT_IDLE_MS)
-      .sort((a, b) => a.at - b.at);
+      .map(({ id }) => ({
+        id,
+        at: seen.get(id)?.getTime() ?? Infinity,
+        voted: hasVotes(party, id),
+      }))
+      .filter(
+        ({ at, voted }) => at < now() - (voted ? VOTER_IDLE_MS : SEAT_IDLE_MS),
+      )
+      .sort((a, b) => Number(a.voted) - Number(b.voted) || a.at - b.at);
     return longestAway ? withoutGuest(party, longestAway.id) : party;
   }
 
   return {
-    async create() {
+    async create(creator = null) {
       await makeSpace();
       const hostId = newId();
       for (let attempt = 0; attempt < 10; attempt++) {
         const party = newParty(generateRoomCode(deps.rng), hostId);
-        if (await store.create(party))
+        if (await store.create(party, creator))
           return {
             code: party.code,
             memberId: hostId,
@@ -430,13 +457,14 @@ export function createRoomService(deps: ServiceDeps): RoomService {
       );
     },
 
-    async join(code, name, memberId, admit = () => {}) {
+    async join(code, name, memberId, admit = async () => {}) {
       let admitted = false;
       let seat = memberId;
       const newcomerId = newId();
       const { party, version } = await update(code, async (p) => {
         if (p.members.some((m) => m.id === memberId)) return p;
-        if (!admitted) admit();
+        checkMayRejoin(p, memberId, now());
+        if (!admitted) await admit();
         admitted = true;
         seat = newcomerId;
         const full = p.members.length >= MAX_MEMBERS;
@@ -607,10 +635,10 @@ export function createRoomService(deps: ServiceDeps): RoomService {
           };
     },
 
-    async linkScreen(code, memberId, screenCode, admit = () => {}) {
+    async linkScreen(code, memberId, screenCode, admit = async () => {}) {
       // The host's seat first, so a guest who scanned the TV cannot use up its code, nor the tries.
       requireHost((await load(code)).party, memberId);
-      admit();
+      await admit();
       const noScreen = new ApiError(
         404,
         "no-screen",
