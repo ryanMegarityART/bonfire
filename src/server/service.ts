@@ -117,13 +117,13 @@ export const MAX_ROOMS = 1000;
 
 /**
  * At the cap, a new party first takes the place of the stalest one that was never used and that nobody has
- * had open for this long.
+ * had open for this long. Used parties that nobody has had open for this long also go before others.
  */
 export const UNUSED_LIMIT_MS = 30 * 60 * 1000;
 
 /**
  * At the cap with no unused party left, a new one takes the place of the least recently changed party of the
- * address that started the most. Every address keeps this many, so an ordinary host's party always has its
+ * address that started the most, parties nobody has open first. Every address keeps this many, so an ordinary host's party always has its
  * full 48 hours.
  */
 export const KEPT_PER_CREATOR = 3;
@@ -280,7 +280,7 @@ export function createRoomService(deps: ServiceDeps): RoomService {
       throw new ApiError(
         404,
         "no-room",
-        `There is no party ${code}. Check the code on the big screen.`,
+        `There is no party ${code} now. It may have ended or made room for a new one. If you typed the code, check it on the big screen.`,
       );
     return stored;
   }
@@ -349,6 +349,7 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     const crowding = await store.deleteCrowding(
       KEPT_PER_CREATOR,
       over - unused,
+      unusedSince,
     );
     if (unused + crowding < over)
       throw new ApiError(

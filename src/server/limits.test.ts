@@ -12,7 +12,11 @@ import {
   PAIR_LIMIT,
 } from "./limits";
 import { describeWithPostgres } from "./postgres-testing";
-import { createRoomService, KEPT_PER_CREATOR } from "./service";
+import {
+  createRoomService,
+  KEPT_PER_CREATOR,
+  UNUSED_LIMIT_MS,
+} from "./service";
 import { MemoryUsageStore } from "./usage-store";
 
 const HOME = "192.0.2.1";
@@ -141,6 +145,15 @@ describeWithPostgres("abuse limits", (database) => {
       expect(await mistype(await hostAt(HOME))).toBe(party.limit);
     });
 
+    it("say a day when it is the party's own tries that are gone, whatever others did", async () => {
+      const host = await hostAt(CARRIER);
+      expect(await mistype(host)).toBe(LINK_LIMITS.party.limit);
+      for (let i = 0; i < 2; i++) await mistype(await hostAt(CARRIER));
+      expect((await host.link("000000")).body.error.message).toMatch(
+        /again tomorrow/,
+      );
+    });
+
     it("come back after an hour for a party refused because of others", async () => {
       for (let i = 0; i < 2; i++) await mistype(await hostAt(CARRIER));
       const host = await hostAt(CARRIER);
@@ -182,6 +195,49 @@ describeWithPostgres("abuse limits", (database) => {
       const { status, body } = await new Browser(HOME).create();
       expect(status).toBe(503);
       expect(body.error.code).toBe("too-many-rooms");
+    });
+
+    it("keeps a party people are in before those nobody has open", async () => {
+      api = server(6);
+      const used: Browser[] = [];
+      for (let i = 0; i < 6; i++) {
+        const host = await hostAt(CARRIER);
+        await new Browser(CARRIER).join(host.code);
+        used.push(host);
+        clock += 1_000;
+      }
+      clock += UNUSED_LIMIT_MS;
+      // The stalest of them all, but its host is there.
+      const [live, ...left] = used;
+      await live.view();
+      await hostAt(HOME);
+      expect((await live.view()).status).toBe(200);
+      const gone = await left[0].view();
+      expect(gone.status).toBe(404);
+      expect(gone.body.error.message).toMatch(/made room for a new one/);
+    });
+
+    it("does not count a party that could not be started", async () => {
+      const { hour, day } = CREATE_LIMITS;
+      const usage = new DrizzleUsageStore(database());
+      const giveBack = vi.spyOn(DrizzleUsageStore.prototype, "giveBack");
+      api = server(0);
+      for (let i = 0; i < hour.limit + 1; i++)
+        expect((await new Browser(HOME).create()).status).toBe(503);
+      expect(giveBack).toHaveBeenCalledTimes(2 * (hour.limit + 1));
+      giveBack.mockRestore();
+
+      const limits = createAbuseLimits({ usage, now: () => clock });
+      for (let i = 0; i < day.limit; i++) {
+        if (i % hour.limit === 0) clock += hour.windowMs;
+        await limits.create("someone");
+      }
+      clock += hour.windowMs;
+      // Refused by the day every time: the hour's uses never run out.
+      for (let i = 0; i < hour.limit + 1; i++)
+        await expect(limits.create("someone")).rejects.toThrow(
+          /again tomorrow/,
+        );
     });
 
     it("limits the parties an address starts, by the hour and the day", async () => {

@@ -28,6 +28,7 @@ const commandSchema = z.discriminatedUnion("type", [
     type: z.literal("remove-guest"),
     memberId: z.string().min(1).max(64),
   }),
+  z.object({ type: z.literal("remove-guests-without-songs") }),
   z.object({ type: z.literal("end") }),
   z.object({ type: z.literal("play-here") }),
   z.object({

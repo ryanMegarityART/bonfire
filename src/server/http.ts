@@ -278,9 +278,15 @@ export function createHttpApi(
     create: (request) =>
       guard(async () => {
         const address = addressHash(request);
-        await limits.create(address);
-        const { code, memberId, view } = await service.create(address);
-        return withSeat(view, code, memberId);
+        const refund = await limits.create(address);
+        try {
+          const { code, memberId, view } = await service.create(address);
+          return withSeat(view, code, memberId);
+        } catch (error) {
+          // No place for it: no party was started.
+          await refund();
+          throw error;
+        }
       }),
 
     join: (request, raw) =>

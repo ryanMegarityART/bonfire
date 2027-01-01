@@ -105,11 +105,17 @@ describeWithPostgres("DrizzleStore", (database) => {
       );
       return rows.map((row) => row.code);
     };
-    expect(await store.deleteCrowding(2, 1)).toBe(1);
-    expect(await left()).not.toContain("A4");
-    expect(await store.deleteCrowding(2, 10)).toBe(2);
+    // Someone is in A4, and was in A3 long ago: A3 and B9 go before A4, though A4 is staler than A3.
+    const since = new Date(Date.now() - 500_000);
+    await store.markSeen("A4", ["h"], new Date());
+    await store.markSeen("A3", ["h"], new Date(0));
+    expect(await store.deleteCrowding(2, 1, since)).toBe(1);
+    expect(await left()).not.toContain("A3");
+    expect(await store.deleteCrowding(2, 1, since)).toBe(1);
+    expect(await left()).toContain("A4");
+    expect(await store.deleteCrowding(2, 10, since)).toBe(1);
     expect(await left()).toEqual(["A1", "A2", "B1", "B2", "C9", "UNKNOWN"]);
-    expect(await store.deleteCrowding(2, 10)).toBe(0);
+    expect(await store.deleteCrowding(2, 10, since)).toBe(0);
   });
 
   it("remembers when members were last seen, without touching the party", async () => {

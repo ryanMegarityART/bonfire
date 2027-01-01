@@ -89,6 +89,7 @@ const host = {
     id: `m${i}`,
     name: String(name),
     waiting: Number(waiting),
+    hasSong: Number(waiting) > 0,
   })),
 };
 

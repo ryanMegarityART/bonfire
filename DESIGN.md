@@ -13,6 +13,9 @@ to use them. Mode: **operate**. People glance at it at a party, in a dim room, o
 - **`danger`** is for ending and removing, as an outline, and always asks first.
 - **Inter**, bold for titles and buttons, never below 14 px. Text boxes are 18 px (under 16, an iPhone zooms).
 - Corners 12 to 16 px, full 1 px borders, no gradients, no glass, no coloured glows. Lucide icons.
+- **One exception: the fire on the TV's playing screen** (`/tv`, docs/tv.md). The owner asked for it (#21). Its
+  flames and embers are decoration, its glow is a coloured gradient, and it moves by itself. It stays low, dim
+  and behind everything, and goes out when the text needs the room. Nowhere else, and not a precedent.
 - The QR code is always dark on white: some cameras cannot read it inverted.
 
 ## Layout
@@ -41,4 +44,5 @@ Cut words before shrinking text.
 
 ## Motion
 
-Sheets rise a little in 200 ms, ease-out. Nothing else moves by itself. `prefers-reduced-motion` turns it off.
+Sheets rise a little in 200 ms, ease-out. Nothing else moves by itself, except the fire on the TV's playing
+screen (see Look). `prefers-reduced-motion` turns it all off; the fire keeps only its still glow.

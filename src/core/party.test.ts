@@ -325,12 +325,32 @@ describe("removing a guest", () => {
     expect(run(p, ["h", remove("nobody")])).toBe(p);
   });
 
+  it("takes out everyone without a song at once, and keeps nobody out", () => {
+    const all = { type: "remove-guests-without-songs" } as const;
+    const p = run(
+      join(join(party(), "c", "Cleo"), "d", "Dan"),
+      ["a", add("x")],
+      ["h", { type: "start" }],
+      ["b", add("y")],
+      ["c", vote("y", 1)],
+    );
+    expect(() => run(p, ["a", all])).toThrow("Only the host");
+    // Ada's song is playing and b's is waiting; Cleo only voted.
+    const after = run(p, ["h", all]);
+    expect(after.members.map((m) => m.id)).toEqual(["h", "a", "b"]);
+    expect(after.queue[0].votes).toEqual({});
+    expect(() => checkMayRejoin(after, "c", NOW)).not.toThrow();
+    expect(run(after, ["h", all])).toBe(after);
+  });
+
   it("shows the guest list, with ids, to the host alone", () => {
     const p = run(party(), ["a", add("x")]);
     expect(viewFor(p, 0, "h").guestList).toEqual([
-      { id: "a", name: "Ada", waiting: 1 },
-      { id: "b", name: "Guest 2", waiting: 0 },
+      { id: "a", name: "Ada", waiting: 1, hasSong: true },
+      { id: "b", name: "Guest 2", waiting: 0, hasSong: false },
     ]);
+    const playing = viewFor(run(p, ["h", { type: "start" }]), 0, "h");
+    expect(playing.guestList![0]).toMatchObject({ waiting: 0, hasSong: true });
     expect(viewFor(p, 0, "a").guestList).toBeNull();
     expect(viewFor(p, 0, null).guestList).toBeNull();
   });

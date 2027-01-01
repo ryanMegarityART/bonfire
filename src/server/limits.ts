@@ -56,8 +56,8 @@ export type Refund = () => Promise<void>;
  * message that says what to do next, when its limit is reached.
  */
 export interface AbuseLimits {
-  /** Counts a new party. */
-  create(address: string | null): Promise<void>;
+  /** Counts a new party; refund it when none was started. */
+  create(address: string | null): Promise<Refund>;
   /** Counts a newcomer to party `code`; refund it when they did not get in. */
   join(code: string, address: string | null): Promise<Refund>;
   /** Counts a try at a TV code by the host of party `code`; refund it unless the code was wrong. */
@@ -102,15 +102,20 @@ export function createAbuseLimits(deps: {
 
   return {
     async create(address) {
-      if (address === null) return;
-      if (!(await take(`create:${address}`, CREATE_LIMITS.hour)))
+      if (address === null) return async () => {};
+      const hour = `create:${address}`;
+      const day = `create-day:${address}`;
+      if (!(await take(hour, CREATE_LIMITS.hour)))
         throw slowDown(
           "A lot of parties have been started from this network. Try again in an hour, or switch between Wi-Fi and mobile data.",
         );
-      if (!(await take(`create-day:${address}`, CREATE_LIMITS.day)))
+      if (!(await take(day, CREATE_LIMITS.day))) {
+        await refundOf(hour)();
         throw slowDown(
           "A lot of parties have been started from this network today. Try again tomorrow, or switch between Wi-Fi and mobile data.",
         );
+      }
+      return refundOf(hour, day);
     },
 
     async join(code, address) {
@@ -146,8 +151,11 @@ export function createAbuseLimits(deps: {
         return refundOf(party, ...taken);
       // Refused before the code was looked at, so it uses up nothing that others share.
       await refundOf(...taken)();
+      // The party's own tries last a day, whatever the shared limits do meanwhile.
+      const partyUsedUp =
+        !crowded || (await usage.usedUp(party, limit, new Date(now())));
       throw slowDown(
-        crowded
+        !partyUsedUp
           ? "There have been a lot of wrong TV codes. Try again in an hour. Until then, the music can play on this device."
           : "Too many wrong TV codes for this party. Try again tomorrow, or start a new party and link the TV to that.",
       );
