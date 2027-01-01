@@ -40,9 +40,10 @@ the party.
 Limits: 5 waiting songs per guest (none for the host), 100 songs and 100 people per party, 1000 parties at
 once. A party untouched for 48 hours has expired; when all places are taken, parties that were never used (no
 guests, no songs, not started, not open for 30 minutes) make room first, then the least recently changed party
-of the address that started the most (each address always keeps its latest 3). In a full party, a guest with
+of the address that started the most (each address always keeps its latest 3), parties nobody has had open for
+30 minutes before any other. In a full party, a guest with
 no songs gives up their seat after 5 minutes away, or 30 if they have voted. A guest the host removed can join
-again from the same browser after 10 minutes.
+again from the same browser after 10 minutes; one removed with everyone who has no songs can come straight back.
 
 Counted in the database, for all servers together (`src/server/limits.ts`): new parties, new guests, wrong TV
 codes, wrong party codes and new TV codes, and searches per UTC day (90 in all, 15 per address, 10 per party;

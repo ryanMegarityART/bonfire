@@ -67,10 +67,11 @@ export interface PartyStore {
   deleteUnused(before: Date, limit: number): Promise<number>;
   /**
    * Deletes at most `limit` parties of addresses that started more than `keep` of those stored: from the
-   * address with the most first, and its least recently changed first. Each address keeps its `keep` most
-   * recently changed ones, and parties with no known creator stay. Returns how many.
+   * address with the most first, and its least recently changed first. Parties where nobody (member or
+   * linked screen) has been seen since `seenSince` all go before any other. Each address keeps its `keep`
+   * most recently changed ones, and parties with no known creator stay. Returns how many.
    */
-  deleteCrowding(keep: number, limit: number): Promise<number>;
+  deleteCrowding(keep: number, limit: number, seenSince: Date): Promise<number>;
   /** Records that these members' browsers were here at `at`. Skips ids that are not in the party (any more). */
   markSeen(code: string, memberIds: string[], at: Date): Promise<void>;
   /**
@@ -165,12 +166,12 @@ export class MemoryStore implements PartyStore {
   }
 
   async deleteUnused(before: Date, limit: number) {
-    const seenSince = (code: string) =>
-      [...(this.seen.get(code)?.values() ?? [])].some((at) => at >= before);
     const unused = [...this.rows]
       .filter(
         ([code, row]) =>
-          row.updatedAt < before && isUnused(row.party) && !seenSince(code),
+          row.updatedAt < before &&
+          isUnused(row.party) &&
+          !this.seenSince(code, before),
       )
       .sort(([, a], [, b]) => a.updatedAt.getTime() - b.updatedAt.getTime())
       .slice(0, limit);
@@ -178,7 +179,7 @@ export class MemoryStore implements PartyStore {
     return unused.length;
   }
 
-  async deleteCrowding(keep: number, limit: number) {
+  async deleteCrowding(keep: number, limit: number, seenSince: Date) {
     const held = new Map<string, { code: string; at: number }[]>();
     for (const [code, creator] of this.creators) {
       const at = this.rows.get(code)!.updatedAt.getTime();
@@ -189,9 +190,16 @@ export class MemoryStore implements PartyStore {
         parties
           .sort((a, b) => b.at - a.at)
           .slice(keep)
-          .map((party) => ({ ...party, held: parties.length })),
+          .map((party) => ({
+            ...party,
+            held: parties.length,
+            live: this.seenSince(party.code, seenSince),
+          })),
       )
-      .sort((a, b) => b.held - a.held || a.at - b.at)
+      .sort(
+        (a, b) =>
+          Number(a.live) - Number(b.live) || b.held - a.held || a.at - b.at,
+      )
       .slice(0, limit);
     for (const { code } of crowding) await this.delete(code);
     return crowding.length;
@@ -255,6 +263,11 @@ export class MemoryStore implements PartyStore {
     const expired = [...this.pairings].filter(([, p]) => p.expiresAt < before);
     for (const [code] of expired) this.pairings.delete(code);
     return expired.length;
+  }
+
+  /** Whether anyone in this party, or its screen, was seen at or after `since`. */
+  private seenSince(code: string, since: Date): boolean {
+    return [...(this.seen.get(code)?.values() ?? [])].some((at) => at >= since);
   }
 
   private screenHeardAt(code: string): Date | null {

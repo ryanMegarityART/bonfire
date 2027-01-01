@@ -133,7 +133,11 @@ export class DrizzleStore implements PartyStore {
     return deleted.length;
   }
 
-  async deleteCrowding(keep: number, limit: number): Promise<number> {
+  async deleteCrowding(
+    keep: number,
+    limit: number,
+    seenSince: Date,
+  ): Promise<number> {
     // Matching updated_at too, which Postgres rechecks after a wait, leaves alone a party saved just now.
     const deleted = await this.db.execute(sql`
       with held as (
@@ -145,7 +149,10 @@ export class DrizzleStore implements PartyStore {
       ), crowding as (
         select code, updated_at from held
         where place > ${keep}
-        order by held desc, updated_at
+        order by exists (
+          select 1 from ${seats}
+          where ${seats.code} = held.code and ${seats.seenAt} >= ${seenSince.toISOString()}::timestamptz
+        ), held desc, updated_at
         limit ${limit}
       )
       delete from ${rooms} using crowding
