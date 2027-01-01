@@ -1,22 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef } from "react";
 import { pauseAsThePageHides } from "@/lib/api";
+import { useMedia } from "@/lib/use-media";
 
 const PHONE = "(hover: none) and (pointer: coarse)";
 
 /** Whether this is a phone or tablet: touch only, no mouse. False until known. */
-export function useIsPhone(): boolean {
-  return useSyncExternalStore(
-    (changed) => {
-      const query = window.matchMedia(PHONE);
-      query.addEventListener("change", changed);
-      return () => query.removeEventListener("change", changed);
-    },
-    () => window.matchMedia(PHONE).matches,
-    () => false,
-  );
-}
+export const useIsPhone = (): boolean => useMedia(PHONE);
 
 /**
  * On a phone that plays the music, leaving the page stops it (iOS pauses embedded YouTube, and YouTube's

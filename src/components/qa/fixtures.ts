@@ -1,4 +1,5 @@
 import type { QueueItemView, Track, Vote } from "@/core";
+import type { SheetName } from "@/components/host/host-sheets";
 import type { RoomView } from "@/server/service";
 
 const track = (id: string, title: string, artist: string): Track => ({
@@ -91,6 +92,9 @@ const host = {
   })),
 };
 
+/** What every search finds on these screens. */
+export const FOUND = QUEUE.map(({ track }) => track);
+
 /** Made-up parties for /qa/<screen>. */
 export const FIXTURES: Record<
   string,
@@ -101,6 +105,8 @@ export const FIXTURES: Record<
     playingElsewhere?: boolean;
     /** The host screen as a phone shows it. */
     isPhone?: boolean;
+    /** The sheet open on a phone-sized host screen. */
+    sheet?: SheetName;
   }
 > = {
   host: { screen: "host", view: { ...party, ...host } },
@@ -129,6 +135,44 @@ export const FIXTURES: Record<
     view: { ...party, ...host, isPlayer: false, onScreen: true, volume: 60 },
     isPhone: true,
   },
+  "host-invite": {
+    screen: "host",
+    view: { ...party, ...host },
+    isPhone: true,
+    sheet: "invite",
+  },
+  "host-tv": {
+    screen: "host",
+    view: { ...party, ...host },
+    isPhone: true,
+    sheet: "tv",
+  },
+  "host-more": {
+    screen: "host",
+    view: { ...party, ...host },
+    isPhone: true,
+    sheet: "more",
+  },
+  "host-add": {
+    screen: "host",
+    view: { ...party, ...host, canSearch: true },
+    isPhone: true,
+    sheet: "add",
+  },
+  "host-new": {
+    screen: "host",
+    view: {
+      ...party,
+      ...host,
+      started: false,
+      current: null,
+      queue: [],
+      guests: 0,
+      guestList: [],
+    },
+    isPhone: true,
+  },
+  "guest-search": { screen: "guest", view: { ...party, canSearch: true } },
   join: { screen: "join", view: { ...party, you: null } },
   guest: { screen: "guest", view: party },
   "guest-empty": {

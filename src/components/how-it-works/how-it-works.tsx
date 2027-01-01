@@ -1,6 +1,6 @@
 "use client";
 
-import { CirclePlayIcon } from "lucide-react";
+import { CirclePlayIcon, XIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,29 @@ const HowItWorksDialog = dynamic(
   () => import("./how-it-works-dialog").then((m) => m.HowItWorksDialog),
   { ssr: false },
 );
+const LazyVideo = dynamic(
+  () => import("./how-it-works-dialog").then((m) => m.HowItWorksVideo),
+  { ssr: false },
+);
+
+/** The video itself, for a sheet: always the wide one, which fits beside whatever the sheet leaves room for. */
+export const InlineHowItWorksVideo = () => <LazyVideo shape="wide" />;
+
+/** "How it works" as a plain button, where the video opens somewhere other than its own dialog. */
+export function HowItWorksOpener({ onOpen }: { onOpen: () => void }) {
+  return (
+    <Button
+      className="px-3"
+      onClick={() => {
+        markOffered();
+        onOpen();
+      }}
+    >
+      <CirclePlayIcon aria-hidden />
+      How it works
+    </Button>
+  );
+}
 
 /** "See how it works": opens the how-to video. Never the main button on a page. */
 export function HowItWorksButton({ className }: { className?: string }) {
@@ -45,9 +68,10 @@ const offeredBefore = () => (offeredAtFirstLook ??= wasOffered());
 
 /**
  * Offers the video once, to a browser that has never been offered it: a new host. "No thanks" hides it;
- * either way it is not offered again.
+ * either way it is not offered again. With `onWatch` (a phone) it is one row, and the video opens wherever
+ * that puts it instead of in its own dialog.
  */
-export function HowItWorksOffer() {
+export function HowItWorksOffer({ onWatch }: { onWatch?: () => void }) {
   const offered = useSyncExternalStore(
     noSubscription,
     offeredBefore,
@@ -59,6 +83,33 @@ export function HowItWorksOffer() {
     if (!offered) markOffered();
   }, [offered]);
   if (offered || dismissed) return null;
+  if (onWatch)
+    return (
+      <section
+        aria-label="New to Bonfire?"
+        className="flex shrink-0 items-center rounded-xl border border-border bg-surface pl-1"
+      >
+        <Button
+          variant="ghost"
+          className="flex-1 justify-start px-3 text-foreground"
+          onClick={() => {
+            setDismissed(true);
+            onWatch();
+          }}
+        >
+          <CirclePlayIcon aria-hidden />
+          New here? See how it works
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="No thanks"
+          onClick={() => setDismissed(true)}
+        >
+          <XIcon aria-hidden />
+        </Button>
+      </section>
+    );
   return (
     <section
       aria-label="New to Bonfire?"

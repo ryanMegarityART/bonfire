@@ -6,6 +6,26 @@ export interface LastParty {
 
 const KEY = "bonfire:last-party";
 
+const NAME_KEY = "bonfire:name";
+
+/** Remembers the name this browser last joined with. Does nothing when storage is refused. */
+export function rememberName(name: string): void {
+  try {
+    localStorage.setItem(NAME_KEY, name);
+  } catch {
+    // As in rememberParty: it only saves typing.
+  }
+}
+
+/** The name this browser last joined with; empty when none. */
+export function lastName(): string {
+  try {
+    return localStorage.getItem(NAME_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 /** Remembers (or with null forgets) the party. Does nothing when storage is refused. */
 export function rememberParty(party: LastParty | null): void {
   try {

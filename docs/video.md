@@ -5,7 +5,8 @@ starts a party, a friend's phone scans the TV to add a song and votes it up, and
 captions say what happens, so it works with the sound off (it has no sound). It loops.
 
 The home page has **See how it works**, and a host's page offers it once to a browser that has never seen
-the offer. It opens in a dialog and loads nothing until then: muted, and with reduced motion it waits on
+the offer; on a phone it stays under **More**. It opens in a dialog (on the host's phone, in a sheet under
+the player) and loads nothing until then: muted, and with reduced motion it waits on
 its poster for Play. The captions are listed under it as text, and are also a WebVTT track.
 
 ![Stills](video/stills.jpg)
@@ -40,7 +41,7 @@ Needs ffmpeg (with libx264 and libvpx) on the PATH. It takes a few minutes.
    `VIDEO_RENDER_ONLY=1 npm run video` films the last capture again.
 3. **Film** (`scripts/video/stage.ts`, `render.ts`): an HTML stage draws the photos in a TV and two
    labelled phones in a firelit room, the TV casting the colour of what plays on the room and the phones.
-   The camera moves in on the screen that matters (the phone scanning, "Add song", the vote, the TV's
+   The camera moves in on the screen that matters (the phone scanning, "Add", the vote, the TV's
    queue) and out again. No two pictures are ever mixed: a new page slides or rises in, the TV wipes,
    a scroll moves the page, the voted song is cut out and climbs the list, and the end returns to the
    start through black. A finger's taps and a camera view while a phone scans are drawn on top. It is

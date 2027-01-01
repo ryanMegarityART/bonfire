@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { roomApi } from "@/lib/api";
-import { rememberParty } from "@/lib/last-party";
+import { lastPartyText, parseLastParty, rememberParty } from "@/lib/last-party";
 import { GuestView } from "./guest-view";
 import { JoinForm } from "./join-form";
 import { LoadingScreen, MessageScreen, PartyOver } from "./message-screen";
@@ -15,7 +15,10 @@ export function GuestScreen({ code }: { code: string }) {
   const isHost = view?.isHost ?? false;
   const gone = error !== null;
   // Someone who was in and no longer is gave up their seat, or the host removed them.
-  const [wasIn, setWasIn] = useState(false);
+  // The party stays remembered until it ends, so this still holds after a reload.
+  const [wasIn, setWasIn] = useState(
+    () => parseLastParty(lastPartyText())?.code === code,
+  );
   if (joined && !wasIn) setWasIn(true);
 
   useEffect(() => {

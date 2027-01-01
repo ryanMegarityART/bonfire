@@ -124,7 +124,10 @@ test("the host screen recovers, plays in one tab only, and passes over broken so
   await host.waitForTimeout(3_500);
   await host.reload();
   await expectPlaying(host, ONE);
-  expect((await playing(host)).start).toBe(42);
+  // The server counts on from the last report (42), so a slow reload rightly starts a few seconds later.
+  const { start } = await playing(host);
+  expect(start).toBeGreaterThanOrEqual(42);
+  expect(start).toBeLessThan(60);
   await expectQueue(host, [TWO, THREE]);
 
   // A second tab stays quiet until it is asked to play; then the first one goes quiet.

@@ -55,16 +55,16 @@ const CAMERA: CameraKey[] = [
   { at: 0.5, view: { device: "host", point: centre, fill: 1 } },
   { at: 3.9, view: { device: "tv", point: centre, fill: 0.95 } },
   { at: 7.2, view: { device: "guest", point: centre, fill: 1 } },
-  // In on "Add song".
+  // In on the box and "Add", at the bottom.
   {
     at: 10.4,
-    view: { device: "guest", point: { x: 0.5, y: 0.26 }, fill: 1.6 },
+    view: { device: "guest", point: { x: 0.5, y: 0.76 }, fill: 1.6 },
   },
   { at: 12.2, view: { device: "tv", point: centre, fill: 0.95 } },
   // In on the queue and the vote.
   {
     at: 13.4,
-    view: { device: "guest", point: { x: 0.5, y: 0.45 }, fill: 1.4 },
+    view: { device: "guest", point: { x: 0.5, y: 0.34 }, fill: 1.4 },
   },
   // The TV's queue, close enough to watch the song climb.
   { at: 15.9, view: { device: "tv", point: { x: 0.72, y: 0.45 }, fill: 1.3 } },

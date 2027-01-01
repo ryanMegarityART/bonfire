@@ -2,34 +2,24 @@
 
 import { Dialog } from "@base-ui/react/dialog";
 import { PlayIcon, XIcon } from "lucide-react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   HOW_IT_WORKS_STEPS,
   howItWorksFiles,
   shapeFor,
+  type VideoShape,
 } from "@/lib/how-it-works";
-
-/** A media query's answer that follows the screen as it changes. */
-function useMedia(query: string, serverValue = false): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const list = matchMedia(query);
-      list.addEventListener("change", onChange);
-      return () => list.removeEventListener("change", onChange);
-    },
-    () => matchMedia(query).matches,
-    () => serverValue,
-  );
-}
+import { useMedia } from "@/lib/use-media";
 
 /**
  * The how-to video, upright on an upright screen and wide otherwise. It is silent and muted, so it may
  * start once opened; with reduced motion it waits on its poster for a press of Play. Its captions are
- * also listed as text under it.
+ * also listed as text under it. Give `shape` where the room for it is not the screen's own shape.
  */
-export function HowItWorksVideo() {
-  const shape = shapeFor(useMedia("(orientation: portrait)"));
+export function HowItWorksVideo({ shape: given }: { shape?: VideoShape }) {
+  const shapeOfScreen = shapeFor(useMedia("(orientation: portrait)"));
+  const shape = given ?? shapeOfScreen;
   const reduceMotion = useMedia("(prefers-reduced-motion: reduce)", true);
   const files = howItWorksFiles(shape);
   const video = useRef<HTMLVideoElement>(null);

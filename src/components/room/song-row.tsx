@@ -11,7 +11,7 @@ export function SongRow({
   children?: ReactNode;
 }) {
   return (
-    <li className="flex items-center gap-3 border-b border-border py-3 last:border-b-0">
+    <li className="flex items-center gap-3 border-b border-border py-2 last:border-b-0">
       <Artwork track={item.track} className="w-16 sm:w-20" />
       <div className="min-w-0 flex-1">
         <p className="line-clamp-2 leading-snug font-semibold break-words">
