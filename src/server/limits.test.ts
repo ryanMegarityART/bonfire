@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyCommand, MAX_MEMBERS, ProviderRegistry, seededRng } from "@/core";
 import { testTrack } from "@/core/testing";
 import { createHttpApi, type HttpApi } from "./http";
+import { ROOM_IDLE_LIMIT_MS } from "./cleanup";
 import { DrizzleStore } from "./drizzle-store";
 import { DrizzleUsageStore } from "./drizzle-usage-store";
 import {
@@ -13,7 +14,7 @@ import {
   PAIR_LIMIT,
 } from "./limits";
 import { describeWithPostgres } from "./postgres-testing";
-import { createRoomService, IN_USE_MS } from "./service";
+import { createRoomService, IN_USE_MS, MAX_ROOMS_PER_ADDRESS } from "./service";
 import { MemoryUsageStore } from "./usage-store";
 
 const HOME = "192.0.2.1";
@@ -162,7 +163,6 @@ describeWithPostgres("abuse limits", (database) => {
       // Another TV's key, or a made-up one, proves nothing, and says nothing about the code.
       for (const [code, key] of [
         [tv.code, other.key],
-        [tv.code, ""],
         ["000000", tv.key],
       ]) {
         const wrong = await host.link(code, key);
@@ -170,6 +170,35 @@ describeWithPostgres("abuse limits", (database) => {
         expect(wrong.body.error.code).toBe("no-screen");
       }
       expect((await host.link(tv.code, tv.key)).status).toBe(200);
+    });
+
+    it("with an empty or damaged key count as typed", async () => {
+      const host = await hostAt(HOME);
+      for (const damage of [
+        () => "",
+        (key: string) => key.slice(0, 9),
+        (key: string) => `${key}%`,
+        (key: string) => key.repeat(9),
+      ]) {
+        const tv = (await new Browser(HOME).pair()).body;
+        expect((await host.link(tv.code, damage(tv.key))).status).toBe(200);
+      }
+      // So they have the limits of typed codes too.
+      for (let i = 0; i < LINK_LIMITS.party.limit; i++)
+        expect((await host.link("000000", "")).status).toBe(404);
+      const tv = (await new Browser(HOME).pair()).body;
+      expect((await host.link(tv.code, "")).status).toBe(429);
+      expect((await host.link(tv.code, tv.key)).status).toBe(200);
+    });
+
+    it("say a day when the tries kept for parties from that address are gone", async () => {
+      const { address, party, reserved } = LINK_LIMITS;
+      const before =
+        address.limit / party.limit + reserved.creator.limit / reserved.party;
+      for (let i = 0; i < before; i++) await mistype(await hostAt(CARRIER));
+      const refused = await (await hostAt(CARRIER)).link("000000");
+      expect(refused.status).toBe(429);
+      expect(refused.body.error.message).toMatch(/again tomorrow/);
     });
 
     it("say a day when it is the party's own tries that are gone, whatever others did", async () => {
@@ -194,12 +223,14 @@ describeWithPostgres("abuse limits", (database) => {
   });
 
   describe("places for parties", () => {
-    it("never come from a playing party, though 60 others share its address", async () => {
+    it("never come from a playing party, though 60 others are just as busy", async () => {
       const store = new DrizzleStore(database());
       const rooms = service(61);
+      /** Enough addresses that none has all the parties it may have. */
+      const address = (name: string, i: number) => `${name}-${i % 3}`;
       /** A party with a guest, and a song playing. */
-      const play = async () => {
-        const { code, memberId } = await rooms.create("shared");
+      const play = async (i: number) => {
+        const { code, memberId } = await rooms.create(address("shared", i));
         await rooms.join(code, "", null);
         const { party, version } = (await store.get(code))!;
         const add = {
@@ -216,9 +247,9 @@ describeWithPostgres("abuse limits", (database) => {
         expect(await store.save(version, playing)).not.toBeNull();
         return { code, memberId };
       };
-      const mine = await play();
+      const mine = await play(0);
       const others = [];
-      for (let i = 0; i < 60; i++) others.push(await play());
+      for (let i = 0; i < 60; i++) others.push(await play(i));
       // The stalest of them all, and the others are just as busy: the newcomer is refused.
       await expect(rooms.create("elsewhere")).rejects.toMatchObject({
         status: 503,
@@ -230,7 +261,7 @@ describeWithPostgres("abuse limits", (database) => {
       clock += IN_USE_MS + 60_000;
       await rooms.view(mine.code, mine.memberId);
       for (let i = 0; i < 60; i++) {
-        const { code, memberId } = await rooms.create("elsewhere");
+        const { code, memberId } = await rooms.create(address("elsewhere", i));
         // The database dates it by the real clock, which is behind this one: seen now, it counts as new.
         await rooms.view(code, memberId);
       }
@@ -239,6 +270,32 @@ describeWithPostgres("abuse limits", (database) => {
       });
       expect((await store.get(mine.code))?.party.current).not.toBeNull();
       expect(await store.get(others[0].code)).toBeNull();
+    });
+
+    it("are limited by address: only that address is refused, and nothing is ended for it", async () => {
+      const store = new DrizzleStore(database());
+      const hosts: Browser[] = [];
+      for (let i = 0; i < MAX_ROOMS_PER_ADDRESS; i++) {
+        if (i === CREATE_LIMITS.hour.limit)
+          clock += CREATE_LIMITS.hour.windowMs;
+        hosts.push(await hostAt(CARRIER));
+      }
+      // Full, and all of them idle enough to go: the refused address still ends none.
+      clock += IN_USE_MS;
+      api = server(MAX_ROOMS_PER_ADDRESS);
+      const refused = await new Browser(CARRIER).create();
+      expect(refused.status).toBe(429);
+      expect(refused.body.error.message).toMatch(/End one you no longer need/);
+      expect(await store.count()).toBe(MAX_ROOMS_PER_ADDRESS);
+
+      api = server();
+      await hostAt(HOME);
+      await store.delete(hosts[0].code);
+      await hostAt(CARRIER);
+      expect((await new Browser(CARRIER).create()).status).toBe(429);
+      // Expired parties no longer count, cleaned up or not.
+      clock += ROOM_IDLE_LIMIT_MS;
+      await hostAt(CARRIER);
     });
 
     it("says what may have happened to a party that is gone", async () => {
@@ -276,6 +333,7 @@ describeWithPostgres("abuse limits", (database) => {
 
     it("limits the parties an address starts, by the hour and the day", async () => {
       const { hour, day } = CREATE_LIMITS;
+      const store = new DrizzleStore(database());
       for (let i = 0; i < day.limit; i++) {
         if (i > 0 && i % hour.limit === 0) {
           const { status, body } = await new Browser(CARRIER).create();
@@ -283,7 +341,8 @@ describeWithPostgres("abuse limits", (database) => {
           expect(body.error.message).toMatch(/again in an hour/);
           clock += hour.windowMs;
         }
-        await hostAt(CARRIER);
+        // Ended at once, so it is the starting that is limited, not how many there are.
+        await store.delete((await hostAt(CARRIER)).code);
       }
       clock += hour.windowMs;
       expect((await new Browser(CARRIER).create()).body.error.message).toMatch(

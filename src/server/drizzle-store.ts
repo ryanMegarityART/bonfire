@@ -89,6 +89,14 @@ export class DrizzleStore implements PartyStore {
     return row?.value ?? 0;
   }
 
+  async countStartedBy(creator: string, since: Date): Promise<number> {
+    const [row] = await this.db
+      .select({ value: count() })
+      .from(rooms)
+      .where(and(eq(rooms.creator, creator), gte(rooms.updatedAt, since)));
+    return row?.value ?? 0;
+  }
+
   async delete(code: string): Promise<void> {
     await this.db.delete(rooms).where(eq(rooms.code, code));
   }

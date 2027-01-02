@@ -38,7 +38,7 @@ the party.
   seat needed); the TV gets a player-only seat in its own cookie, never the host's
 
 Limits: 5 waiting songs per guest (none for the host), 100 songs and 100 people per party, 1000 parties at
-once. A party untouched for 48 hours has expired. When all places are taken, a new party takes the
+once, 30 of them started from one address. A party untouched for 48 hours has expired. When all places are taken, a new party takes the
 place of one not in use: first those with no guests and no songs that nobody has changed or had open for 30
 minutes, then others that nobody has for 6 hours, the fullest last. If there are none, the new party is refused;
 one in use is never ended to make room. In a full party, a guest with

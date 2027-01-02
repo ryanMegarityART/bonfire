@@ -58,6 +58,8 @@ export interface PartyStore {
   save(expectedVersion: number, party: Party): Promise<number | null>;
   /** How many parties are stored. */
   count(): Promise<number>;
+  /** How many of them the (hashed) address `creator` started and were changed at or after `since`. */
+  countStartedBy(creator: string, since: Date): Promise<number>;
   /** Deletes one party; nothing happens when it is already gone. */
   delete(code: string): Promise<void>;
   /** Deletes parties not changed since `before`; returns how many. */
@@ -150,6 +152,13 @@ export class MemoryStore implements PartyStore {
 
   async count() {
     return this.rows.size;
+  }
+
+  async countStartedBy(creator: string, since: Date) {
+    return [...this.rows].filter(
+      ([code, row]) =>
+        this.creators.get(code) === creator && row.updatedAt >= since,
+    ).length;
   }
 
   async delete(code: string) {

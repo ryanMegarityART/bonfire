@@ -171,10 +171,19 @@ export function createAbuseLimits(deps: {
 
       // Refused before the code was looked at, so it uses up nothing.
       await refundOf(...taken)();
-      // The party's own tries last a day, whatever the shared limits do meanwhile.
-      const partyUsedUp = await usage.usedUp(party, limit, new Date(now()));
+      // The party's own tries, and those kept for its address, last a day, whatever the shared limits do.
+      const at = new Date(now());
+      const usedUpToday =
+        (await usage.usedUp(party, limit, at)) ||
+        (crowded &&
+          creator !== null &&
+          (await usage.usedUp(
+            `link:reserved:${creator}`,
+            reserved.creator.limit,
+            at,
+          )));
       throw slowDown(
-        `There have been too many wrong TV codes. Scan the QR code on the TV with this phone's camera instead, or type a code again ${partyUsedUp ? "tomorrow" : "in an hour"}.`,
+        `There have been too many wrong TV codes. Scan the QR code on the TV with this phone's camera instead, or type a code again ${usedUpToday ? "tomorrow" : "in an hour"}.`,
       );
     },
 

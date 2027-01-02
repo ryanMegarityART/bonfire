@@ -120,6 +120,19 @@ it("asks less often after a few minutes, and stops after an hour until OK", asyn
   expect(api.pairing.mock.calls.length).toBeGreaterThan(stopped);
 });
 
+it("leaves the key out of the QR code when the server gives none", async () => {
+  api.pairing.mockResolvedValue({
+    state: "waiting",
+    code: "482193",
+    expiresAt: Date.now() + 600_000,
+  });
+  start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect($("pair-qr").getAttribute("src")).toBe(
+    `/api/qr?path=${encodeURIComponent("/link/482193?via=tv")}`,
+  );
+});
+
 it("shows a new code on the waiting screen", async () => {
   start();
   await vi.advanceTimersByTimeAsync(0);

@@ -92,6 +92,7 @@ whole browser: slowing only the page's thread (DevTools) does not slow the drawi
   up only once the party has moved (if two phones use it at the same moment, the loser's party moves back).
 - The TV's QR code also carries a key, signed by the server for that screen and never shown as text. A host who
   scans it is past all those limits, so scanning works when typing is refused, and the refusal says so.
+  An empty or damaged key counts as none: the code is then treated as typed.
 - The link page names the TV's code ("Only do this if the TV in front of you shows 482 193"). The TV's
   QR code adds `?via=tv` (and its key); without it the link may have come from anyone, so **Not now** is the main
   button.
