@@ -9,6 +9,7 @@ import {
   notExists,
   isNull,
   gt,
+  or,
   sql,
 } from "drizzle-orm";
 import type { Party } from "@/core";
@@ -32,6 +33,7 @@ export class DrizzleStore implements PartyStore {
         party: rooms.data,
         version: rooms.version,
         updatedAt: rooms.updatedAt,
+        creator: rooms.creator,
         position: rooms.position,
         screenHeardAt: seats.seenAt,
       })
@@ -99,65 +101,42 @@ export class DrizzleStore implements PartyStore {
     return deleted.length;
   }
 
-  async deleteUnused(before: Date, limit: number): Promise<number> {
+  async deleteLeastUsed(
+    limit: number,
+    { idleSince, emptyIdleSince }: { idleSince: Date; emptyIdleSince: Date },
+  ): Promise<number> {
+    // The same sum as `sizeOf` in the core.
+    const size = sql`(jsonb_array_length(${rooms.data}->'members') - 1
+      + jsonb_array_length(${rooms.data}->'queue')
+      + case when ${rooms.data}->>'current' is null then 0 else 1 end)`;
+    const untouchedSince = (since: Date) =>
+      and(
+        lt(rooms.updatedAt, since),
+        notExists(
+          this.db
+            .select({ one: sql`1` })
+            .from(seats)
+            .where(and(eq(seats.code, rooms.code), gte(seats.seenAt, since))),
+        ),
+      );
     // Locks the chosen rows: Postgres rechecks the conditions after a wait, so a party saved just before
     // is left alone.
-    const stalest = this.db
+    const leastUsed = this.db
       .select({ code: rooms.code })
       .from(rooms)
       .where(
-        and(
-          lt(rooms.updatedAt, before),
-          // The same rule as `isUnused` in the core.
-          sql`(${rooms.data}->>'joined')::int = 0`,
-          sql`${rooms.data}->'queue' = '[]'::jsonb`,
-          sql`${rooms.data}->>'current' is null`,
-          sql`${rooms.data}->>'started' = 'false'`,
-          notExists(
-            this.db
-              .select({ one: sql`1` })
-              .from(seats)
-              .where(
-                and(eq(seats.code, rooms.code), gte(seats.seenAt, before)),
-              ),
-          ),
+        or(
+          and(sql`${size} = 0`, untouchedSince(emptyIdleSince)),
+          and(sql`${size} > 0`, untouchedSince(idleSince)),
         ),
       )
-      .orderBy(asc(rooms.updatedAt))
+      .orderBy(size, asc(rooms.updatedAt))
       .limit(limit)
       .for("update", { skipLocked: true });
     const deleted = await this.db
       .delete(rooms)
-      .where(inArray(rooms.code, stalest))
+      .where(inArray(rooms.code, leastUsed))
       .returning({ code: rooms.code });
-    return deleted.length;
-  }
-
-  async deleteCrowding(
-    keep: number,
-    limit: number,
-    seenSince: Date,
-  ): Promise<number> {
-    // Matching updated_at too, which Postgres rechecks after a wait, leaves alone a party saved just now.
-    const deleted = await this.db.execute(sql`
-      with held as (
-        select code, updated_at,
-          count(*) over (partition by creator) as held,
-          row_number() over (partition by creator order by updated_at desc, code) as place
-        from ${rooms}
-        where creator is not null
-      ), crowding as (
-        select code, updated_at from held
-        where place > ${keep}
-        order by exists (
-          select 1 from ${seats}
-          where ${seats.code} = held.code and ${seats.seenAt} >= ${seenSince.toISOString()}::timestamptz
-        ), held desc, updated_at
-        limit ${limit}
-      )
-      delete from ${rooms} using crowding
-      where ${rooms.code} = crowding.code and ${rooms.updatedAt} = crowding.updated_at
-      returning ${rooms.code}`);
     return deleted.length;
   }
 

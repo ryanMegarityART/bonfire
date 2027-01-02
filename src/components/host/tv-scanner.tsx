@@ -4,7 +4,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useOverlayContainer } from "@/components/ui/overlay-region";
-import { screenCodeIn } from "@/lib/screen-code";
+import { scannedTvCode, type TvCode } from "@/lib/screen-code";
 
 interface Detector {
   detect(source: HTMLVideoElement): Promise<{ rawValue: string }[]>;
@@ -37,7 +37,7 @@ export function useCanScan(): boolean {
 }
 
 interface ScannerProps {
-  onFound: (screenCode: string) => void;
+  onFound: (tv: TvCode) => void;
   /** With a message when the camera could not be used. */
   onClose: (problem: string | null) => void;
 }
@@ -88,7 +88,7 @@ function Camera({ onFound, onClose }: ScannerProps) {
         // Closed while this frame was being read: what it shows no longer counts.
         if (stopped) return;
         for (const { rawValue } of codes) {
-          const found = screenCodeIn(rawValue);
+          const found = scannedTvCode(rawValue);
           if (found) return done.current.onFound(found);
         }
       } catch {

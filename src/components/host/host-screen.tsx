@@ -9,6 +9,7 @@ import {
 import { useRoom } from "@/components/room/use-room";
 import { roomApi } from "@/lib/api";
 import { rememberParty } from "@/lib/last-party";
+import type { TvCode } from "@/lib/screen-code";
 import { HostView } from "./host-view";
 import { useIsPhone, usePauseWhileAway } from "./use-away";
 import { usePlayback } from "./use-playback";
@@ -66,11 +67,11 @@ export function HostScreen({ code }: { code: string }) {
 
   /** Moves the music to a TV, telling the server first where the song is so the TV carries on there. */
   const linkScreen = useCallback(
-    async (screenCode: string) => {
+    async (tv: TvCode) => {
       const at = position();
       if (at)
         await roomApi.player(code, { type: "position", ...at }).catch(() => {});
-      return link(screenCode);
+      return link(tv);
     },
     [code, link, position],
   );

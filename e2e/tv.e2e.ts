@@ -255,6 +255,12 @@ async function partyOnPhone(browser: Browser, songs = [ONE, TWO]) {
   return { phone, party, ada };
 }
 
+/** The page the TV's QR code points at. */
+async function scannedLink(tv: Page): Promise<string> {
+  const src = await tv.locator("#pair-qr").getAttribute("src");
+  return new URL(src!, tv.url()).searchParams.get("path")!;
+}
+
 /** Links the TV showing `code` from the host's phone, by its link page. */
 async function linkFromPhone(phone: Page, code: string, via = "?via=tv") {
   const back = phone.url();
@@ -427,7 +433,8 @@ test("scanning with the phone's camera hands the TV the music playing, never a p
   await expect(ada.getByRole("heading", { name: "Paused" })).toBeVisible();
   // The camera hands the TV's link to the browser, in a new tab.
   const scanned = await phone.context().newPage();
-  await scanned.goto(`/link/${code}?via=tv`);
+  await scanned.goto(await scannedLink(tv));
+  expect(scanned.url()).toMatch(new RegExp(`/link/${code}\\?via=tv&key=`));
   await scanned.getByRole("button", { name: "Play it on the TV" }).click();
   await scanned.waitForURL(new RegExp(`/host/${party}$`));
   await expectPlaying(tv, ONE);

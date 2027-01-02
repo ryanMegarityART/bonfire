@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { roomApi, RoomApiError } from "@/lib/api";
+import type { TvCode } from "@/lib/screen-code";
 import type { ClientCommand, RoomView } from "@/server/service";
 
 /** How often to ask for changes. */
@@ -18,8 +19,8 @@ export interface RoomState {
   send(command: ClientCommand): Promise<string | null>;
   join(name: string): Promise<string | null>;
   add(link: string): Promise<string | null>;
-  /** Host only: moves the music to the TV showing `screenCode`. */
-  link(screenCode: string): Promise<string | null>;
+  /** Host only: moves the music to the TV showing `tv`. */
+  link(tv: TvCode): Promise<string | null>;
 }
 
 /**
@@ -128,9 +129,6 @@ export function useRoom(
       [run, code],
     ),
     add: useCallback((link) => run(() => roomApi.add(code, link)), [run, code]),
-    link: useCallback(
-      (screenCode) => run(() => roomApi.link(code, screenCode)),
-      [run, code],
-    ),
+    link: useCallback((tv) => run(() => roomApi.link(code, tv)), [run, code]),
   };
 }

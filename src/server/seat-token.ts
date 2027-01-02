@@ -79,6 +79,25 @@ export function verifySeatToken(
   return seatId;
 }
 
+/**
+ * What a waiting screen's QR code carries besides its six-digit code: 96 bits only this server can work out
+ * from the screen's seat id, so a phone that has it has seen the screen.
+ */
+export function screenKey(secret: string, screenId: string): string {
+  return sign(secret, `screen-key:${screenId}`).slice(0, 16);
+}
+
+/** Whether `key` is this screen's `screenKey`. */
+export function isScreenKey(
+  secret: string,
+  screenId: string,
+  key: string,
+): boolean {
+  const expected = Buffer.from(screenKey(secret, screenId));
+  const given = Buffer.from(key);
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
 /** Finds one cookie value in a Cookie header; null if absent. */
 export function readCookie(
   header: string | null,

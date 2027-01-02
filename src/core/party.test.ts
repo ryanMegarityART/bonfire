@@ -4,13 +4,13 @@ import {
   checkMayRejoin,
   guestsWithoutSongs,
   hasVotes,
-  isUnused,
   join,
   MAX_MEMBERS,
   MAX_QUEUE,
   MAX_WAITING_PER_GUEST,
   newParty,
   REJOIN_WAIT_MS,
+  sizeOf,
   viewFor,
   withoutScreen,
   type Party,
@@ -366,12 +366,12 @@ it("knows which guests have a song or a vote in play", () => {
   expect(hasVotes(run(p, ["b", vote("x", -1)]), "b")).toBe(true);
 });
 
-it("calls a party unused until someone joins, adds a song or starts it", () => {
+it("sizes a party by its guests and songs", () => {
   const fresh = newParty("BCDFGH", "h");
-  expect(isUnused(fresh)).toBe(true);
-  expect(isUnused(join(fresh, "a", ""))).toBe(false);
-  expect(isUnused(run(fresh, ["h", add("x")]))).toBe(false);
-  expect(isUnused(run(fresh, ["h", { type: "start" }]))).toBe(false);
+  expect(sizeOf(run(fresh, ["h", { type: "start" }]))).toBe(0);
+  const p = run(join(fresh, "a", ""), ["h", add("x")], ["a", add("y")]);
+  expect(sizeOf(p)).toBe(3);
+  expect(sizeOf(run(p, ["h", { type: "start" }]))).toBe(3);
 });
 
 describe("a linked screen", () => {

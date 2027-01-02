@@ -19,7 +19,8 @@ const TIMEOUT_MS = 12_000;
 
 /** What GET /api/screens answers. */
 export type ScreenState =
-  | { state: "waiting"; code: string; expiresAt: number }
+  /** `key` goes in the QR code only: it shows that a phone scanned this screen. */
+  | { state: "waiting"; code: string; key: string; expiresAt: number }
   | { state: "linked"; room: string };
 
 function withTimeout<T>(work: Promise<T>): Promise<T> {

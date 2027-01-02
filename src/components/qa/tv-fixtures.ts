@@ -24,7 +24,7 @@ const playing = {
 
 /** Made-up TV screens for /qa/tv-pair, /qa/tv-play (a song playing) and /qa/tv-press (OK needed for sound). */
 export const TV_FIXTURES = {
-  pair: { pair: { code: "482193" } },
+  pair: { pair: { code: "482193", key: "abcDEF123_-45678" } },
   play: { party: { code: view.code, view: playing } },
   press: { party: { code: view.code, view: playing, needsTap: true } },
 } satisfies Record<string, TvFixture>;

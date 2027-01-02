@@ -1,6 +1,7 @@
 import type { Track } from "@/core";
 import type { ClientCommand, PlayerCommand, RoomView } from "@/server/service";
 
+import type { TvCode } from "./screen-code";
 import { SCREEN_LOST_HEADER } from "./api-headers";
 
 /** An error the server explained; `message` is written for the person using the page. */
@@ -95,9 +96,8 @@ export const roomApi = {
   /** Null when the command ended the party. */
   command: (code: string, command: ClientCommand) =>
     post(`/api/rooms/${code}/command`, command) as Promise<RoomView | null>,
-  /** Moves party `code`'s music to the TV showing `screenCode` (host only). */
-  link: (code: string, screenCode: string) =>
-    post(`/api/rooms/${code}/screen`, { code: screenCode }),
+  /** Moves party `code`'s music to the TV showing `tv` (host only). */
+  link: (code: string, tv: TvCode) => post(`/api/rooms/${code}/screen`, tv),
   /** What this browser's player did, when it is the one that plays. */
   player: (code: string, command: PlayerCommand) =>
     call(`/api/rooms/${code}/player`, {

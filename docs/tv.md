@@ -84,14 +84,16 @@ whole browser: slowing only the page's thread (DevTools) does not slow the drawi
   TV) stops at its next poll, and a TV the music has left can no longer report songs as ended.
 - Linking needs the host's seat. A guest who scans the TV is told only the host can, and the server
   refuses it anyway (403) without using up the code.
-- The TV code lives 10 minutes, works once, and wrong codes are limited in the database: by party, by address
-  and for everyone together (`LINK_LIMITS` in `src/server/limits.ts`). The last two are shared with strangers,
-  so they never refuse a host by themselves: each party always has a few tries of its own. Tries count only
-  once the host's seat is checked, so a guest cannot use them up, and a right code costs nothing. The code is
-  used up only once the party has moved (if two phones use it at the same moment, the loser's party moves
-  back).
+- The TV code lives 10 minutes, works once, and wrong typed codes are limited in the database: by party, by
+  address and for everyone together (`LINK_LIMITS` in `src/server/limits.ts`). The last two are shared with
+  strangers, so they do not refuse a host by themselves: each party has a few tries of its own, up to a daily
+  number for all parties started from one address, and up to a ceiling for everyone. Tries count only once
+  the host's seat is checked, so a guest cannot use them up, and a right code costs nothing. The code is used
+  up only once the party has moved (if two phones use it at the same moment, the loser's party moves back).
+- The TV's QR code also carries a key, signed by the server for that screen and never shown as text. A host who
+  scans it is past all those limits, so scanning works when typing is refused, and the refusal says so.
 - The link page names the TV's code ("Only do this if the TV in front of you shows 482 193"). The TV's
-  QR code adds `?via=tv`; without it the link may have come from anyone, so **Not now** is the main
+  QR code adds `?via=tv` (and its key); without it the link may have come from anyone, so **Not now** is the main
   button.
   The phone asks "Play party KTBMRW on the TV?" first, and the TV then shows that party's code.
 - The TV gets its own cookie (`bonfire_player_<code>`, signed for the player only): it can play, pause,

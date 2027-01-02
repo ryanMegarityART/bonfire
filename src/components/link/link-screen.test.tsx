@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { RoomView } from "@/server/service";
 
+const link = vi.fn(async () => ({}));
 const view = vi.fn<(code: string) => Promise<Partial<RoomView> | null>>();
 
 vi.mock("next/navigation", () => ({
@@ -10,7 +11,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  roomApi: { view: (code: string) => view(code) },
+  roomApi: { view: (code: string) => view(code), link },
 }));
 
 const { LinkScreen } = await import("./link-screen");
@@ -80,5 +81,17 @@ it("offers a phone with no party to start one, with the same warning", async () 
   expect(screen.getByRole("link", { name: "Not now" })).toHaveAttribute(
     "href",
     "/",
+  );
+});
+
+it("hands the server the key from the TV's QR code", async () => {
+  remember("KTBMRW", true);
+  view.mockResolvedValue({ isHost: true, you: { name: "Host", waiting: 0 } });
+  render(<LinkScreen screenCode="482193" fromTv screenKey="abc" />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Play it on the TV" }),
+  );
+  await waitFor(() =>
+    expect(link).toHaveBeenCalledWith("KTBMRW", { code: "482193", key: "abc" }),
   );
 });

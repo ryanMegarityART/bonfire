@@ -245,13 +245,10 @@ export function hasVotes(party: Party, memberId: string): boolean {
   return party.queue.some((item) => item.votes[memberId]);
 }
 
-/** Whether nothing has happened in this party yet: nobody joined, no songs, not started. */
-export function isUnused(party: Party): boolean {
+/** How much there is in a party: its guests plus its songs, playing or waiting. 0 when it is empty. */
+export function sizeOf(party: Party): number {
   return (
-    party.joined === 0 &&
-    party.queue.length === 0 &&
-    !party.current &&
-    !party.started
+    party.members.length - 1 + party.queue.length + (party.current ? 1 : 0)
   );
 }
 
