@@ -5,49 +5,41 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { REJOIN_WAIT_MS, type GuestSummary } from "@/core";
 import { useFocusAfterRemoval } from "./use-focus-after-removal";
 
-/** From this many guests nobody voted for, they can be removed together; fewer are as quick one by one. */
+/** From this many guests without songs, they can be removed together; fewer are as quick one by one. */
 const REMOVE_TOGETHER_FROM = 2;
 
-/** Who is in the party, with a way to remove someone, or everyone nobody voted for at once. */
+/** Who is in the party, with a way to remove someone, or everyone without a song at once. */
 export function GuestList({
   guests,
   folded,
   onRemove,
-  onRemoveWithoutVotes,
+  onRemoveWithoutSongs,
 }: {
   guests: GuestSummary[];
   /** Folded away until the host wants it, where it shares the page with everything else. */
   folded: boolean;
   /** Resolves to a message for the host, or null when it worked. */
   onRemove: (memberId: string) => Promise<string | null>;
-  /** Removes every guest marked `withoutVotes`; resolves as `onRemove` does. */
-  onRemoveWithoutVotes: () => Promise<string | null>;
+  /** Removes every guest with no song playing or waiting; resolves as `onRemove` does. */
+  onRemoveWithoutSongs: () => Promise<string | null>;
 }) {
   const { heading, removed } = useFocusAfterRemoval();
   const title = `Guests (${guests.length})`;
-  const leaving = guests.filter((guest) => guest.withoutVotes);
-  const withoutVotes = leaving.length;
-  const songs = leaving.reduce((sum, { waiting }) => sum + waiting, 0);
-  const songsToo =
-    songs === 0
-      ? ""
-      : songs === 1
-        ? "1 waiting song and "
-        : `${songs} waiting songs and `;
-  const removeWithoutVotes =
-    withoutVotes >= REMOVE_TOGETHER_FROM ? (
+  const withoutSongs = guests.filter(({ hasSong }) => !hasSong).length;
+  const removeWithoutSongs =
+    withoutSongs >= REMOVE_TOGETHER_FROM ? (
       <ConfirmButton
         className="my-2"
-        title={`Remove ${withoutVotes} guests nobody voted for?`}
-        description={`They have no songs, or none that anyone else voted up. Their ${songsToo}votes go too. They can join again with the party code.`}
+        title="Remove guests with no songs?"
+        description="Everyone with no song playing or waiting leaves, and their votes go too. They can join again with the party code."
         confirmLabel="Remove"
         onConfirm={async () => {
-          const problem = await onRemoveWithoutVotes();
+          const problem = await onRemoveWithoutSongs();
           if (!problem) removed();
           return problem;
         }}
       >
-        Remove {withoutVotes} guests nobody voted for
+        Remove {withoutSongs} guests with no songs
       </ConfirmButton>
     ) : null;
   const rows = (
@@ -96,7 +88,7 @@ export function GuestList({
         >
           {guests.length ? title : "No guests yet"}
         </h3>
-        {removeWithoutVotes}
+        {removeWithoutSongs}
         {rows}
       </section>
     );
@@ -113,7 +105,7 @@ export function GuestList({
         />
         {title}
       </summary>
-      {removeWithoutVotes}
+      {removeWithoutSongs}
       {rows}
     </details>
   );

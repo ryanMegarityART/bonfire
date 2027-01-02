@@ -159,8 +159,8 @@ export function HostSheets({
             onRemove={(memberId) =>
               host.send({ type: "remove-guest", memberId })
             }
-            onRemoveWithoutVotes={() =>
-              host.send({ type: "remove-guests-without-votes" })
+            onRemoveWithoutSongs={() =>
+              host.send({ type: "remove-guests-without-songs" })
             }
           />
         ) : (

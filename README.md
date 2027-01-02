@@ -43,7 +43,7 @@ place of one not in use: first those with no guests and no songs that nobody has
 minutes, then others that nobody has for 6 hours, the fullest last. If there are none, the new party is refused;
 one in use is never ended to make room. In a full party, a guest with
 no songs gives up their seat after 5 minutes away, or 30 if they have voted. A guest the host removed can join
-again from the same browser after 10 minutes; one removed with everyone nobody voted for can come straight back.
+again from the same browser after 10 minutes; one removed with everyone who has no songs can come straight back.
 
 Counted in the database, for all servers together (`src/server/limits.ts`): new parties, new guests, wrong TV
 codes, wrong party codes and new TV codes, and searches per UTC day (90 in all, 15 per address, 10 per party;

@@ -247,8 +247,8 @@ function Everything({ view, send, add, search, onEnd }: HostViewProps) {
           guests={view.guestList ?? []}
           folded
           onRemove={(memberId) => send({ type: "remove-guest", memberId })}
-          onRemoveWithoutVotes={() =>
-            send({ type: "remove-guests-without-votes" })
+          onRemoveWithoutSongs={() =>
+            send({ type: "remove-guests-without-songs" })
           }
         />
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border pt-5">

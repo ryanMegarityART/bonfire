@@ -4,56 +4,50 @@ import { expect, it, vi } from "vitest";
 import type { GuestSummary } from "@/core";
 import { GuestList } from "./guest-list";
 
-const guest = (
-  name: string,
-  withoutVotes: boolean,
-  waiting = 0,
-): GuestSummary => ({
+const guest = (name: string, hasSong: boolean): GuestSummary => ({
   id: name,
   name,
-  waiting,
-  withoutVotes,
+  waiting: 0,
+  hasSong,
 });
 
 function show(guests: GuestSummary[]) {
   const onRemove = vi.fn(async () => null);
-  const onRemoveWithoutVotes = vi.fn(async () => null);
+  const onRemoveWithoutSongs = vi.fn(async () => null);
   render(
     <GuestList
       guests={guests}
       folded={false}
       onRemove={onRemove}
-      onRemoveWithoutVotes={onRemoveWithoutVotes}
+      onRemoveWithoutSongs={onRemoveWithoutSongs}
     />,
   );
-  return { onRemove, onRemoveWithoutVotes };
+  return { onRemove, onRemoveWithoutSongs };
 }
 
 const together = () =>
-  screen.queryByRole("button", { name: /guests nobody voted for/ });
+  screen.queryByRole("button", { name: /guests with no songs/ });
 
-it("removes the guests nobody voted for together, after asking", async () => {
-  const { onRemoveWithoutVotes } = show([
-    guest("Ada", false, 2),
-    guest("Ben", true, 3),
-    guest("Cleo", true),
+it("removes the guests without songs together, after asking", async () => {
+  const { onRemoveWithoutSongs } = show([
+    guest("Ada", true),
+    guest("Ben", false),
+    guest("Cleo", false),
   ]);
-  expect(together()).toHaveTextContent("Remove 2 guests nobody voted for");
+  expect(together()).toHaveTextContent("Remove 2 guests with no songs");
   fireEvent.click(together()!);
-  expect(onRemoveWithoutVotes).not.toHaveBeenCalled();
-  // Only the songs of those who leave are counted.
-  expect(screen.getByText(/Their 3 waiting songs and votes go/)).toBeVisible();
+  expect(onRemoveWithoutSongs).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-  await waitFor(() => expect(onRemoveWithoutVotes).toHaveBeenCalledOnce());
+  await waitFor(() => expect(onRemoveWithoutSongs).toHaveBeenCalledOnce());
 });
 
 it("offers that only when there are several of them", () => {
-  show([guest("Ada", false), guest("Ben", true)]);
+  show([guest("Ada", true), guest("Ben", false)]);
   expect(together()).toBeNull();
 });
 
 it("says how long a removed guest has to wait", () => {
-  show([guest("Ada", false)]);
+  show([guest("Ada", true)]);
   fireEvent.click(
     screen.getByRole("button", { name: "Remove Ada from the party" }),
   );
