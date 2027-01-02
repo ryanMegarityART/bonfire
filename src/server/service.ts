@@ -116,6 +116,13 @@ export interface ServiceDeps {
 export const MAX_ROOMS = 1000;
 
 /**
+ * Most parties stored at once that were started from one address, so no address holds a large share of
+ * MAX_ROOMS. Mobile networks put many people behind one address, hence not fewer. As there, a burst can pass
+ * it by a few.
+ */
+export const MAX_ROOMS_PER_ADDRESS = 30;
+
+/**
  * At the cap, a new party takes the place of one that is not in use. A party with guests or songs counts as in
  * use for this long after anyone last changed it or had it open, and is never removed to make room before.
  */
@@ -169,7 +176,10 @@ export type LinkCheck =
 
 /** The party API, independent of HTTP. Throws ApiError or PartyError with a message for the person. */
 export interface RoomService {
-  /** Creates a party hosted by a new member. `creator` is the caller's hashed address, if known. */
+  /**
+   * Creates a party hosted by a new member. `creator` is the caller's hashed address, if known; one that has
+   * MAX_ROOMS_PER_ADDRESS parties already is refused.
+   */
   create(
     creator?: string | null,
   ): Promise<{ code: string; memberId: string; view: RoomView }>;
@@ -346,6 +356,18 @@ export function createRoomService(deps: ServiceDeps): RoomService {
     }
   }
 
+  /** Refuses an address that has all the parties it may have; expired ones do not count. */
+  async function checkMayStart(creator: string | null): Promise<void> {
+    if (creator === null) return;
+    const started = await store.countStartedBy(creator, expiredBefore());
+    if (started >= MAX_ROOMS_PER_ADDRESS)
+      throw new ApiError(
+        429,
+        "slow-down",
+        "Too many parties started from this network are still open. End one you no longer need, or switch between Wi-Fi and mobile data.",
+      );
+  }
+
   async function makeSpace(): Promise<void> {
     const over = (await store.count()) - (deps.maxRooms ?? MAX_ROOMS) + 1;
     if (over <= 0) return;
@@ -442,6 +464,8 @@ export function createRoomService(deps: ServiceDeps): RoomService {
 
   return {
     async create(creator = null) {
+      // First, so a refused address never makes another party go.
+      await checkMayStart(creator);
       await makeSpace();
       const hostId = newId();
       for (let attempt = 0; attempt < 10; attempt++) {

@@ -74,13 +74,14 @@ function switchTo(start: (isStopped: () => boolean) => () => void): void {
 }
 
 /** Shows the code this screen waits with, and its QR code. */
-function showPairCode(code: string, key: string): void {
+function showPairCode(code: string, key?: string): void {
   setText("pair-code", spacedScreenCode(code));
   $("pair-code").setAttribute("aria-label", `Code ${spelled(code)}`);
   const qr = $("pair-qr") as HTMLImageElement;
   // ?via=tv tells the phone it came from this screen, not from a link someone sent, and the key
-  // proves it to the server.
-  const src = `/api/qr?path=${encodeURIComponent(`/link/${code}?via=tv&key=${key}`)}`;
+  // proves it to the server. An older server gives no key, and draws no QR code for a made-up one.
+  const link = `/link/${code}?via=tv${key ? `&key=${key}` : ""}`;
+  const src = `/api/qr?path=${encodeURIComponent(link)}`;
   if (qr.getAttribute("src") !== src) qr.setAttribute("src", src);
   setText("pair-status", "Waiting for the host’s phone…");
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { TvCode } from "@/lib/screen-code";
 import { ApiError } from "./errors";
+import { SCREEN_KEY_PATTERN } from "./seat-token";
 import type { ClientCommand, PlayerCommand } from "./service";
 
 const itemId = z.string().min(1).max(64);
@@ -88,10 +89,14 @@ export const parsePlayer = (body: unknown): PlayerCommand =>
 /**
  * The code a screen shows, as typed on the host's phone: six digits, spaces and dashes allowed. With the
  * `key` from the screen's QR code when the phone scanned it; whether it is the right one is not checked here.
+ * An empty or damaged key proves nothing, so it counts as none: the code is then as good as typed.
  */
 export const parseScreenCode = (body: unknown): TvCode => {
   const { code: raw, key } = parse(
-    z.object({ code: z.string().max(20), key: z.string().max(64).optional() }),
+    z.object({
+      code: z.string().max(20),
+      key: z.string().regex(SCREEN_KEY_PATTERN).optional().catch(undefined),
+    }),
     body,
   );
   const code = raw.replace(/[\s-]/g, "");

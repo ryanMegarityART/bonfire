@@ -54,6 +54,18 @@ describeWithPostgres("DrizzleStore", (database) => {
     expect(await store.save(1, changed)).toBe(2);
   });
 
+  it("counts the parties an address started, without those left alone", async () => {
+    await store.create(newParty("BCDFGH", "h"), "home");
+    await store.create(newParty("HJKMNP", "h"), "home");
+    await store.create(newParty("RSTVWX", "h"), "elsewhere");
+    await store.create(newParty("XWVTSR", "h"));
+    await age("HJKMNP", 1_000_000);
+    expect(await store.countStartedBy("home", new Date(0))).toBe(2);
+    const since = new Date(Date.now() - 500_000);
+    expect(await store.countStartedBy("home", since)).toBe(1);
+    expect(await store.countStartedBy("nowhere", since)).toBe(0);
+  });
+
   it("deletes idle parties", async () => {
     for (const code of ["BCDFGH", "HJKMNP"])
       await store.create(newParty(code, "h"));

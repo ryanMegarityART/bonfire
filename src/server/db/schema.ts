@@ -22,7 +22,7 @@ export const rooms = bonfire.table(
     data: jsonb("data").$type<Party>().notNull(),
     /**
      * Keyed hash of the address that started the party, never the address itself; null when unknown. Only
-     * for counting wrong TV codes (limits.ts).
+     * for counting wrong TV codes (limits.ts) and the parties one address has (service.ts).
      */
     creator: text("creator"),
     /** Where the player is in the current song. Saved without a new version, so polls stay cheap. */

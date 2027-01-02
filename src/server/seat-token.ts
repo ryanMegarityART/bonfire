@@ -87,6 +87,9 @@ export function screenKey(secret: string, screenId: string): string {
   return sign(secret, `screen-key:${screenId}`).slice(0, 16);
 }
 
+/** What every `screenKey` looks like; anything else was cut off or damaged on the way. */
+export const SCREEN_KEY_PATTERN = /^[\w-]{16}$/;
+
 /** Whether `key` is this screen's `screenKey`. */
 export function isScreenKey(
   secret: string,
