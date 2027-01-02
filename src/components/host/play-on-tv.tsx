@@ -32,8 +32,8 @@ export function PlayOnTv({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const code = screenCodeIn(typed);
-    if (code) setAsking({ code });
+    const tvCode = screenCodeIn(typed);
+    if (tvCode) setAsking({ code: tvCode });
     else setError("TV codes are 6 digits, shown on the TV.");
   }
 

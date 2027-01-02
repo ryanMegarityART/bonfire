@@ -4,10 +4,14 @@ import { expect, it, vi } from "vitest";
 import type { GuestSummary } from "@/core";
 import { GuestList } from "./guest-list";
 
-const guest = (name: string, withoutVotes: boolean): GuestSummary => ({
+const guest = (
+  name: string,
+  withoutVotes: boolean,
+  waiting = 0,
+): GuestSummary => ({
   id: name,
   name,
-  waiting: 0,
+  waiting,
   withoutVotes,
 });
 
@@ -30,13 +34,15 @@ const together = () =>
 
 it("removes the guests nobody voted for together, after asking", async () => {
   const { onRemoveWithoutVotes } = show([
-    guest("Ada", false),
-    guest("Ben", true),
+    guest("Ada", false, 2),
+    guest("Ben", true, 3),
     guest("Cleo", true),
   ]);
   expect(together()).toHaveTextContent("Remove 2 guests nobody voted for");
   fireEvent.click(together()!);
   expect(onRemoveWithoutVotes).not.toHaveBeenCalled();
+  // Only the songs of those who leave are counted.
+  expect(screen.getByText(/Their 3 waiting songs and votes go/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(onRemoveWithoutVotes).toHaveBeenCalledOnce());
 });

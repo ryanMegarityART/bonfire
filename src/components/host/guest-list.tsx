@@ -25,13 +25,21 @@ export function GuestList({
 }) {
   const { heading, removed } = useFocusAfterRemoval();
   const title = `Guests (${guests.length})`;
-  const withoutVotes = guests.filter((guest) => guest.withoutVotes).length;
+  const leaving = guests.filter((guest) => guest.withoutVotes);
+  const withoutVotes = leaving.length;
+  const songs = leaving.reduce((sum, { waiting }) => sum + waiting, 0);
+  const songsToo =
+    songs === 0
+      ? ""
+      : songs === 1
+        ? "1 waiting song and "
+        : `${songs} waiting songs and `;
   const removeWithoutVotes =
     withoutVotes >= REMOVE_TOGETHER_FROM ? (
       <ConfirmButton
         className="my-2"
         title={`Remove ${withoutVotes} guests nobody voted for?`}
-        description="Everyone with no songs leaves, and everyone whose waiting songs have no up votes from others. Those songs and their votes go too. They can join again with the party code."
+        description={`They have no songs, or none that anyone else voted up. Their ${songsToo}votes go too. They can join again with the party code.`}
         confirmLabel="Remove"
         onConfirm={async () => {
           const problem = await onRemoveWithoutVotes();
