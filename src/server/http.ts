@@ -6,11 +6,13 @@ import { ApiError } from "./errors";
 import { createAbuseLimits, type Refund } from "./limits";
 import { readTextLimited, TooLargeError } from "./read-limited";
 import {
+  isScreenKey,
   playerCookieName,
   playerTokenScope,
   readCookie,
   SCREEN_COOKIE,
   SCREEN_TOKEN_SCOPE,
+  screenKey,
   SEAT_TOKEN_TTL_SECONDS,
   seatCookie,
   seatCookieName,
@@ -84,11 +86,11 @@ export interface HttpApi {
   command(request: Request, code: string): Promise<Response>;
   /** What the player did (a song ended, a pause, its position), from the screen or host that plays. 204. */
   player(request: Request, code: string): Promise<Response>;
-  /** A new code for a screen to show, with the cookie that later proves it is that screen. */
+  /** A new code for a screen to show, the key for its QR code, and the cookie that later proves it is that screen. */
   pair(request: Request): Promise<Response>;
   /** The state of this screen's pairing; once linked, it hands over the screen's player seat. */
   pairing(request: Request): Promise<Response>;
-  /** The host moves the music to the screen showing the code in the body. */
+  /** The host moves the music to the screen showing the code in the body, typed or (with its key) scanned. */
   link(request: Request, code: string): Promise<Response>;
 }
 
@@ -382,7 +384,12 @@ export function createHttpApi(
           expiresAt + PAIRING_TTL_MS,
         );
         return Response.json(
-          { state: "waiting", code, expiresAt },
+          {
+            state: "waiting",
+            code,
+            expiresAt,
+            key: screenKey(config.secret, screenId),
+          },
           {
             headers: {
               ...NO_STORE,
@@ -414,7 +421,8 @@ export function createHttpApi(
             "no-pairing",
             "This screen's code has run out. It shows a new one.",
           );
-        if (state.state === "waiting") return json(state);
+        if (state.state === "waiting")
+          return json({ ...state, key: screenKey(config.secret, screenId) });
         const expiresAt = now() + SEAT_TOKEN_TTL_SECONDS * 1000;
         const token = signSeatToken(
           config.secret,
@@ -437,16 +445,33 @@ export function createHttpApi(
 
     link: (request, raw) =>
       forMember(request, raw, async (code, memberId) => {
-        const screenCode = parseScreenCode(await readJson(request));
+        // Scanned tries are not counted in the database, so this keeps them from being free.
+        limitAddress("command", request);
+        const { code: screenCode, key } = parseScreenCode(
+          await readJson(request),
+        );
         let refund: Refund = async () => {};
         try {
           const view = await service.linkScreen(
             code,
             memberId,
             screenCode,
-            async () => {
-              refund = await limits.link(code, addressHash(request));
-            },
+            key === undefined
+              ? {
+                  admit: async (creator) => {
+                    const address = addressHash(request);
+                    refund = await limits.link(
+                      code,
+                      address,
+                      // Parties from before creators were recorded: whoever asks.
+                      creator ?? address,
+                    );
+                  },
+                }
+              : {
+                  scanned: (screenId) =>
+                    isScreenKey(config.secret, screenId, key),
+                },
           );
           await refund();
           return json(view);

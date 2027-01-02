@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
 import { FormError, TextField } from "@/components/ui/text-field";
-import { screenCodeIn, spacedScreenCode } from "@/lib/screen-code";
+import { screenCodeIn, spacedScreenCode, type TvCode } from "@/lib/screen-code";
 import { Scanner, useCanScan } from "./tv-scanner";
 
 /**
@@ -21,19 +21,19 @@ export function PlayOnTv({
   /** The party's code, shown in the confirmation. */
   code: string;
   /** Resolves to a message for the host, or null when the music has moved. */
-  link: (screenCode: string) => Promise<string | null>;
+  link: (tv: TvCode) => Promise<string | null>;
 }) {
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [asking, setAsking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<TvCode | null>(null);
   const [scanning, setScanning] = useState(false);
   const canScan = useCanScan();
   const site = useSite();
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const screenCode = screenCodeIn(typed);
-    if (screenCode) setAsking(screenCode);
+    const code = screenCodeIn(typed);
+    if (code) setAsking({ code });
     else setError("TV codes are 6 digits, shown on the TV.");
   }
 
@@ -92,9 +92,9 @@ export function PlayOnTv({
       </div>
       {scanning ? (
         <Scanner
-          onFound={(screenCode) => {
+          onFound={(tv) => {
             setScanning(false);
-            setAsking(screenCode);
+            setAsking(tv);
           }}
           onClose={(problem) => {
             setScanning(false);
@@ -110,7 +110,7 @@ export function PlayOnTv({
           <>
             The screen showing{" "}
             <span className="font-bold whitespace-nowrap text-foreground">
-              {spacedScreenCode(asking ?? "")}
+              {spacedScreenCode(asking?.code ?? "")}
             </span>{" "}
             plays the music from where it is now. This phone stays the remote.
           </>

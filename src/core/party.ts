@@ -130,10 +130,10 @@ export type PartyCommand =
   /** Takes a guest out of the party, with their waiting songs and votes, and keeps them out for REJOIN_WAIT_MS. */
   | { type: "remove-guest"; memberId: string }
   /**
-   * Takes every guest with no song playing or waiting out of the party, with their votes. Unlike
+   * Takes everyone in `guestsWithoutVotes` out of the party, with their waiting songs and votes. Unlike
    * `remove-guest` it keeps nobody out: people who only listen are among them, and may come straight back.
    */
-  | { type: "remove-guests-without-songs" }
+  | { type: "remove-guests-without-votes" }
   /** Moves the music to a linked screen, or with null back to the host's own browser. */
   | { type: "move-player"; screenId: string | null }
   /** Sets the player's volume, 0 to MAX_VOLUME. */
@@ -240,18 +240,34 @@ export function guestsWithoutSongs(party: Party): Member[] {
   );
 }
 
+/**
+ * Guests nobody else has voted for: those with no songs, and those whose waiting songs have no up vote but
+ * their own. A guest whose song is playing is never among them.
+ */
+export function guestsWithoutVotes(party: Party): Member[] {
+  const votedFor = (id: string) =>
+    party.queue.some(
+      (item) =>
+        item.addedBy === id &&
+        Object.entries(item.votes).some(
+          ([voter, vote]) => voter !== id && vote === 1,
+        ),
+    );
+  return party.members.filter(
+    ({ id }) =>
+      id !== party.hostId && party.current?.addedBy !== id && !votedFor(id),
+  );
+}
+
 /** Whether this member has voted on a waiting song. */
 export function hasVotes(party: Party, memberId: string): boolean {
   return party.queue.some((item) => item.votes[memberId]);
 }
 
-/** Whether nothing has happened in this party yet: nobody joined, no songs, not started. */
-export function isUnused(party: Party): boolean {
+/** How much there is in a party: its guests plus its songs, playing or waiting. 0 when it is empty. */
+export function sizeOf(party: Party): number {
   return (
-    party.joined === 0 &&
-    party.queue.length === 0 &&
-    !party.current &&
-    !party.started
+    party.members.length - 1 + party.queue.length + (party.current ? 1 : 0)
   );
 }
 
@@ -412,9 +428,9 @@ function apply(
         ? party
         : withRemoved(without, command.memberId, now);
     }
-    case "remove-guests-without-songs":
+    case "remove-guests-without-votes":
       requireHost(party, memberId);
-      return guestsWithoutSongs(party).reduce(
+      return guestsWithoutVotes(party).reduce(
         (rest, { id }) => withoutGuest(rest, id),
         party,
       );
@@ -471,8 +487,8 @@ export interface GuestSummary {
   name: string;
   /** How many songs they have waiting. */
   waiting: number;
-  /** Whether a song of theirs is playing or waiting. */
-  hasSong: boolean;
+  /** Whether `remove-guests-without-votes` would take them out. */
+  withoutVotes: boolean;
 }
 
 /** What one browser receives. Guests get names but no member ids. */
@@ -525,7 +541,7 @@ export function viewFor(
     yours: item.addedBy === you?.id,
   });
   const current = party.current && itemView(party.current);
-  const withoutSongs = new Set(guestsWithoutSongs(party).map(({ id }) => id));
+  const withoutVotes = new Set(guestsWithoutVotes(party).map(({ id }) => id));
   return {
     code: party.code,
     version,
@@ -547,7 +563,7 @@ export function viewFor(
               id,
               name,
               waiting: waitingCount(party.queue, id),
-              hasSong: !withoutSongs.has(id),
+              withoutVotes: withoutVotes.has(id),
             }))
         : null,
     started: party.started,

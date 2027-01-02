@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { beforeEach, expect, it } from "vitest";
-import { applyCommand, join, newParty } from "@/core";
+import { applyCommand, join, newParty, type Party } from "@/core";
 import { testTrack } from "@/core/testing";
 import { DrizzleStore } from "./drizzle-store";
 import { describeWithPostgres } from "./postgres-testing";
@@ -17,6 +17,13 @@ describeWithPostgres("DrizzleStore", (database) => {
     await database().execute(
       sql`update bonfire.rooms set updated_at = ${at}::timestamptz where code = ${code}`,
     );
+  }
+  /** The codes of all stored parties, in order. */
+  async function codes() {
+    const rows = await database().execute(
+      sql`select code from bonfire.rooms order by code`,
+    );
+    return rows.map((row) => row.code as string);
   }
   const party = newParty("BCDFGH", "h");
 
@@ -61,61 +68,58 @@ describeWithPostgres("DrizzleStore", (database) => {
     expect(await store.count()).toBe(0);
   });
 
-  it("makes room only with parties never used, stalest first", async () => {
-    const track = testTrack("a");
-    const add = { type: "add", itemId: "i", track } as const;
-    const parties = {
-      STALE: newParty("STALE", "h"),
-      STALER: newParty("STALER", "h"),
-      OPEN: newParty("OPEN", "h"),
-      GUEST: join(newParty("GUEST", "h"), "a", ""),
-      SONG: applyCommand(newParty("SONG", "h"), "h", add, 0),
-      STARTED: applyCommand(
-        newParty("STARTED", "h"),
+  it("makes room with parties not in use: empty ones first, the fullest last", async () => {
+    const song = (p: Party, name: string) =>
+      applyCommand(
+        p,
         "h",
-        { type: "start" },
+        { type: "add", itemId: name, track: testTrack(name) },
         0,
-      ),
-      FRESH: newParty("FRESH", "h"),
-    };
-    for (const p of Object.values(parties)) await store.create(p);
-    for (const code of Object.keys(parties))
-      if (code !== "FRESH") await age(code, 1_000_000);
-    await age("STALER", 2_000_000);
-    await store.markSeen("OPEN", ["h"], new Date());
-    const before = new Date(Date.now() - 500_000);
-    expect(await store.deleteUnused(before, 1)).toBe(1);
-    expect(await store.get("STALER")).toBeNull();
-    expect(await store.deleteUnused(before, 10)).toBe(1);
-    expect(await store.get("STALE")).toBeNull();
-    expect(await store.count()).toBe(5);
-  });
-
-  it("makes room from whoever started the most, keeping each one's latest", async () => {
-    // Named by who started them and how long ago they changed.
-    for (const code of ["A1", "A2", "A3", "A4", "B1", "B2", "B9", "C9"]) {
-      await store.create(newParty(code, "h"), code[0]);
-      await age(code, Number(code[1]) * 1_000_000);
-    }
-    await store.create(newParty("UNKNOWN", "h"));
-    await age("UNKNOWN", 20_000_000);
-    const left = async () => {
-      const rows = await database().execute(
-        sql`select code from bonfire.rooms order by code`,
       );
-      return rows.map((row) => row.code);
-    };
-    // Someone is in A4, and was in A3 long ago: A3 and B9 go before A4, though A4 is staler than A3.
-    const since = new Date(Date.now() - 500_000);
-    await store.markSeen("A4", ["h"], new Date());
-    await store.markSeen("A3", ["h"], new Date(0));
-    expect(await store.deleteCrowding(2, 1, since)).toBe(1);
-    expect(await left()).not.toContain("A3");
-    expect(await store.deleteCrowding(2, 1, since)).toBe(1);
-    expect(await left()).toContain("A4");
-    expect(await store.deleteCrowding(2, 10, since)).toBe(1);
-    expect(await left()).toEqual(["A1", "A2", "B1", "B2", "C9", "UNKNOWN"]);
-    expect(await store.deleteCrowding(2, 10, since)).toBe(0);
+    const started = (p: Party) => applyCommand(p, "h", { type: "start" }, 0);
+    const fresh = (code: string) => newParty(code, "h");
+    const HOUR = 3_600_000;
+    // By code: the party, and how many hours ago it changed.
+    const parties: [Party, number][] = [
+      [fresh("EMPTY"), 2],
+      [started(fresh("EMPTIER")), 3],
+      [fresh("OPEN"), 9],
+      [fresh("NEW"), 0],
+      [join(fresh("GUEST"), "a", ""), 8],
+      [started(song(fresh("PLAYING"), "x")), 9],
+      [song(song(fresh("SONGS"), "x"), "y"), 20],
+      [song(fresh("RECENT"), "x"), 5],
+      [song(fresh("POLLED"), "x"), 20],
+      [{ ...song(fresh("SCREEN"), "x"), screen: { id: "tv" } }, 20],
+    ];
+    for (const [p, hours] of parties) {
+      await store.create(p, "shared");
+      await age(p.code, hours * HOUR);
+    }
+    const ago = (hours: number) => new Date(Date.now() - hours * HOUR);
+    await store.markSeen("OPEN", ["h"], new Date());
+    await store.markSeen("POLLED", ["h"], ago(5));
+    await store.markScreenSeen("SCREEN", "tv", ago(5));
+    await store.markSeen("SONGS", ["h"], ago(7));
+
+    const since = { idleSince: ago(6), emptyIdleSince: ago(1) };
+    const gone: string[] = [];
+    for (;;) {
+      const before = await codes();
+      const deleted = await store.deleteLeastUsed(1, since);
+      const after = await codes();
+      expect(before.length - after.length).toBe(deleted);
+      if (deleted === 0) break;
+      gone.push(...before.filter((code) => !after.includes(code)));
+    }
+    expect(gone).toEqual(["EMPTIER", "EMPTY", "PLAYING", "GUEST", "SONGS"]);
+    expect(await codes()).toEqual([
+      "NEW",
+      "OPEN",
+      "POLLED",
+      "RECENT",
+      "SCREEN",
+    ]);
   });
 
   it("remembers when members were last seen, without touching the party", async () => {

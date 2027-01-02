@@ -33,10 +33,13 @@ const message = (e: unknown) =>
 export function LinkScreen({
   screenCode: raw,
   fromTv = false,
+  screenKey,
 }: {
   screenCode: string;
   /** Arrived by scanning the TV's QR code, rather than by a link someone sent. */
   fromTv?: boolean;
+  /** The key in the TV's QR code, which the server takes as proof of the scan. */
+  screenKey?: string;
 }) {
   const router = useRouter();
   const screenCode = screenCodeIn(raw);
@@ -81,7 +84,7 @@ export function LinkScreen({
 
   const playThere = (code: string) =>
     act(async () => {
-      await roomApi.link(code, screenCode!);
+      await roomApi.link(code, { code: screenCode!, key: screenKey });
       return code;
     });
 
@@ -90,7 +93,7 @@ export function LinkScreen({
       const view = await roomApi.create();
       rememberParty({ code: view.code, isHost: true });
       try {
-        await roomApi.link(view.code, screenCode!);
+        await roomApi.link(view.code, { code: screenCode!, key: screenKey });
       } catch (e) {
         // The party exists: go to it, where the TV can be tried again.
         router.replace(`/host/${view.code}`);

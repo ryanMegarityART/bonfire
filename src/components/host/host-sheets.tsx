@@ -138,8 +138,8 @@ export function HostSheets({
           <div className="grid gap-4">
             <PlayOnTv
               code={view.code}
-              link={async (screenCode) => {
-                const problem = await host.onLink(screenCode);
+              link={async (tv) => {
+                const problem = await host.onLink(tv);
                 // Closed, not only hidden below: else it is back when the music returns to this phone.
                 if (!problem) sheet.close();
                 return problem;
@@ -159,8 +159,8 @@ export function HostSheets({
             onRemove={(memberId) =>
               host.send({ type: "remove-guest", memberId })
             }
-            onRemoveWithoutSongs={() =>
-              host.send({ type: "remove-guests-without-songs" })
+            onRemoveWithoutVotes={() =>
+              host.send({ type: "remove-guests-without-votes" })
             }
           />
         ) : (

@@ -89,7 +89,8 @@ const host = {
     id: `m${i}`,
     name: String(name),
     waiting: Number(waiting),
-    hasSong: Number(waiting) > 0,
+    // Chloe's and Guest 7's songs in QUEUE have no up votes.
+    withoutVotes: !waiting || name === "Chloe" || name === "Guest 7",
   })),
 };
 

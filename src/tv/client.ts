@@ -74,12 +74,13 @@ function switchTo(start: (isStopped: () => boolean) => () => void): void {
 }
 
 /** Shows the code this screen waits with, and its QR code. */
-function showPairCode(code: string): void {
+function showPairCode(code: string, key: string): void {
   setText("pair-code", spacedScreenCode(code));
   $("pair-code").setAttribute("aria-label", `Code ${spelled(code)}`);
   const qr = $("pair-qr") as HTMLImageElement;
-  // ?via=tv tells the phone it came from this screen, not from a link someone sent.
-  const src = `/api/qr?path=${encodeURIComponent(`/link/${code}?via=tv`)}`;
+  // ?via=tv tells the phone it came from this screen, not from a link someone sent, and the key
+  // proves it to the server.
+  const src = `/api/qr?path=${encodeURIComponent(`/link/${code}?via=tv&key=${key}`)}`;
   if (qr.getAttribute("src") !== src) qr.setAttribute("src", src);
   setText("pair-status", "Waiting for the host’s phone…");
 }
@@ -176,7 +177,7 @@ function pairing(note: string | null, fresh = Boolean(note)): void {
       tvApi.pair().then(
         (state) => {
           if (isStopped()) return;
-          if (state.state === "waiting") showPairCode(state.code);
+          if (state.state === "waiting") showPairCode(state.code, state.key);
           next();
         },
         () => {
@@ -194,7 +195,7 @@ function pairing(note: string | null, fresh = Boolean(note)): void {
             remember(state.room);
             party(state.room);
           } else {
-            showPairCode(state.code);
+            showPairCode(state.code, state.key);
             next();
           }
         },
@@ -443,14 +444,14 @@ function onKey(event: KeyboardEvent): void {
 /** A made-up state for /qa/tv-*, shown without the network or a player. */
 export interface TvFixture {
   /** The waiting screen with this code, and a note above it when given. */
-  pair?: { code: string; note?: string };
+  pair?: { code: string; key: string; note?: string };
   /** The playing screen, as this party looks. */
   party?: { code: string; view: RoomView; needsTap?: boolean };
 }
 
 function showFixture(fixture: TvFixture): void {
   if (fixture.pair) {
-    showPairCode(fixture.pair.code);
+    showPairCode(fixture.pair.code, fixture.pair.key);
     const note = $("pair-note");
     note.textContent = fixture.pair.note ?? "";
     show(note, Boolean(fixture.pair.note));

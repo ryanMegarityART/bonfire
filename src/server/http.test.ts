@@ -14,9 +14,10 @@ import { createHttpApi, MEMBER_LIMITS, type HttpApi } from "./http";
 import { CREATE_LIMITS, JOIN_LIMITS, MISS_LIMIT } from "./limits";
 import {
   createRoomService,
+  EMPTY_IN_USE_MS,
+  IN_USE_MS,
   MARK_SEEN_EVERY_MS,
   SEAT_IDLE_MS,
-  UNUSED_LIMIT_MS,
   VOTER_IDLE_MS,
   type RoomView,
 } from "./service";
@@ -344,7 +345,7 @@ describe("expiry and the cap on parties", () => {
     expect((await host.view(`?since=${version}`)).status).toBe(404);
   });
 
-  it("makes room at the cap with the stalest party that was never used", async () => {
+  it("makes room at the cap with the stalest empty party", async () => {
     api = build({ maxRooms: 3 });
     const { host } = await party();
     const [first, second] = [new Browser(), new Browser()];
@@ -352,27 +353,38 @@ describe("expiry and the cap on parties", () => {
     clock += 1000;
     await second.create();
     expect((await new Browser().create()).status).toBe(503);
-    clock += UNUSED_LIMIT_MS;
+    clock += EMPTY_IN_USE_MS;
     expect((await new Browser().create()).status).toBe(200);
     expect((await first.view()).status).toBe(404);
     for (const kept of [host, second])
       expect((await kept.view()).status).toBe(200);
   });
 
-  it("keeps parties with guests or songs, and ones the host has open", async () => {
+  it("keeps parties in use, then gives up empty ones first and the fullest last", async () => {
     api = build({ maxRooms: 3 });
-    const { host: withGuest } = await party();
-    const [withSong, open] = [new Browser(), new Browser()];
+    const { host: full } = await party();
+    await full.add("b");
+    const [withSong, empty] = [new Browser(), new Browser()];
     await withSong.create();
     await withSong.add("a");
-    await open.create();
-    clock += ROOM_IDLE_LIMIT_MS - 1000;
-    await open.view();
-    expect((await new Browser().create()).body.error.code).toBe(
-      "too-many-rooms",
-    );
-    for (const kept of [withGuest, withSong, open])
+    await empty.create();
+    clock += IN_USE_MS - 1000;
+    await empty.view();
+    const refused = await new Browser().create();
+    expect(refused.body.error.code).toBe("too-many-rooms");
+    for (const kept of [full, withSong, empty])
       expect((await kept.view()).status).toBe(200);
+
+    // Left alone, all three may go. Each newcomer is empty but just opened.
+    clock += IN_USE_MS + 1000;
+    for (const [i, next] of [empty, withSong, full].entries()) {
+      const stored = async (b: Browser) => (await store.get(b.code)) !== null;
+      expect((await new Browser().create()).status).toBe(200);
+      expect(await stored(next)).toBe(false);
+      for (const later of [empty, withSong, full].slice(i + 1))
+        expect(await stored(later)).toBe(true);
+    }
+    expect((await new Browser().create()).status).toBe(503);
   });
 
   it("leaves clearing out old counts to the daily cleanup", async () => {

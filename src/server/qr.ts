@@ -1,7 +1,8 @@
 import QRCode from "qrcode";
 
 /** The only pages a QR code may point at: a party's join page, and the page that links a TV. */
-const ALLOWED = /^\/(room\/[BCDFGHJKMNPRSTVWXZ]{6}|link\/\d{6}(\?via=tv)?)$/;
+const ALLOWED =
+  /^\/(room\/[BCDFGHJKMNPRSTVWXZ]{6}|link\/\d{6}(\?via=tv(&key=[\w-]{16})?)?)$/;
 
 /**
  * GET /api/qr?path=/room/KTBMRW: an SVG QR code of that page on this site, for the TV page, which draws no

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { TvCode } from "@/lib/screen-code";
 import { ApiError } from "./errors";
 import type { ClientCommand, PlayerCommand } from "./service";
 
@@ -28,7 +29,7 @@ const commandSchema = z.discriminatedUnion("type", [
     type: z.literal("remove-guest"),
     memberId: z.string().min(1).max(64),
   }),
-  z.object({ type: z.literal("remove-guests-without-songs") }),
+  z.object({ type: z.literal("remove-guests-without-votes") }),
   z.object({ type: z.literal("end") }),
   z.object({ type: z.literal("play-here") }),
   z.object({
@@ -84,9 +85,15 @@ export const parseJoin = (body: unknown): string =>
 export const parsePlayer = (body: unknown): PlayerCommand =>
   parse(playerSchema, body);
 
-/** The code a screen shows, as typed on the host's phone: six digits, spaces and dashes allowed. */
-export const parseScreenCode = (body: unknown): string => {
-  const raw = parse(z.object({ code: z.string().max(20) }), body).code;
+/**
+ * The code a screen shows, as typed on the host's phone: six digits, spaces and dashes allowed. With the
+ * `key` from the screen's QR code when the phone scanned it; whether it is the right one is not checked here.
+ */
+export const parseScreenCode = (body: unknown): TvCode => {
+  const { code: raw, key } = parse(
+    z.object({ code: z.string().max(20), key: z.string().max(64).optional() }),
+    body,
+  );
   const code = raw.replace(/[\s-]/g, "");
   if (!/^\d{6}$/.test(code))
     throw new ApiError(
@@ -94,5 +101,5 @@ export const parseScreenCode = (body: unknown): string => {
       "bad-screen-code",
       "TV codes are 6 digits, shown on the TV.",
     );
-  return code;
+  return { code, key };
 };

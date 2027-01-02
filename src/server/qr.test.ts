@@ -12,6 +12,7 @@ describe("QR codes for the TV", () => {
       "/room/KTBMRW",
       "/link/482193",
       "/link/482193?via=tv",
+      "/link/482193?via=tv&key=abcDEF123_-45678",
     ]) {
       const response = await get(path);
       expect(response.status).toBe(200);

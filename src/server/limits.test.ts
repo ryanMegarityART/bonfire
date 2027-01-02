@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_MEMBERS, ProviderRegistry, seededRng } from "@/core";
+import { applyCommand, MAX_MEMBERS, ProviderRegistry, seededRng } from "@/core";
+import { testTrack } from "@/core/testing";
 import { createHttpApi, type HttpApi } from "./http";
 import { DrizzleStore } from "./drizzle-store";
 import { DrizzleUsageStore } from "./drizzle-usage-store";
@@ -12,11 +13,7 @@ import {
   PAIR_LIMIT,
 } from "./limits";
 import { describeWithPostgres } from "./postgres-testing";
-import {
-  createRoomService,
-  KEPT_PER_CREATOR,
-  UNUSED_LIMIT_MS,
-} from "./service";
+import { createRoomService, IN_USE_MS } from "./service";
 import { MemoryUsageStore } from "./usage-store";
 
 const HOME = "192.0.2.1";
@@ -29,27 +26,26 @@ describeWithPostgres("abuse limits", (database) => {
   let rng: ReturnType<typeof seededRng>;
   let api: HttpApi;
 
+  const service = (maxRooms?: number) =>
+    createRoomService({
+      store: new DrizzleStore(database()),
+      providers: new ProviderRegistry(),
+      search: null,
+      rng,
+      now: () => clock,
+      newId: () => `id-${++ids}`,
+      sleep: async () => {},
+      maxRooms,
+    });
+
   /** One server; servers share the database, and nothing else. */
-  function server(maxRooms?: number) {
-    return createHttpApi(
-      createRoomService({
-        store: new DrizzleStore(database()),
-        providers: new ProviderRegistry(),
-        search: null,
-        rng,
-        now: () => clock,
-        newId: () => `id-${++ids}`,
-        sleep: async () => {},
-        maxRooms,
-      }),
-      {
-        secret: "test-secret",
-        usage: new DrizzleUsageStore(database()),
-        secureCookies: true,
-        now: () => clock,
-      },
-    );
-  }
+  const server = (maxRooms?: number) =>
+    createHttpApi(service(maxRooms), {
+      secret: "test-secret",
+      usage: new DrizzleUsageStore(database()),
+      secureCookies: true,
+      now: () => clock,
+    });
 
   beforeEach(() => {
     clock = Date.now();
@@ -89,8 +85,8 @@ describeWithPostgres("abuse limits", (database) => {
     command = async (command: unknown) =>
       this.read(await api.command(this.request(command), this.code));
     pair = async () => this.read(await api.pair(this.request({})));
-    link = async (code: string) =>
-      this.read(await api.link(this.request({ code }), this.code));
+    link = async (code: string, key?: string) =>
+      this.read(await api.link(this.request({ code, key }), this.code));
   }
 
   async function hostAt(address: string) {
@@ -124,25 +120,56 @@ describeWithPostgres("abuse limits", (database) => {
       api = server();
       const refused = await host.link(await tvCode(HOME));
       expect(refused.status).toBe(429);
-      expect(refused.body.error.message).toMatch(/start a new party/);
+      expect(refused.body.error.message).toMatch(
+        /Scan the QR code .* tomorrow/,
+      );
     });
 
-    it("leave a genuine host their own tries when others used up the network's", async () => {
+    it("leave a party its own tries when others used up the network's, a few per address it was started from", async () => {
       const { party, address, reserved } = LINK_LIMITS;
-      const waiting = await hostAt(CARRIER);
       const used: number[] = [];
-      for (let i = 0; i < address.limit / party.limit + 2; i++)
+      for (let i = 0; i < address.limit / party.limit + 3; i++)
         used.push(await mistype(await hostAt(CARRIER)));
-      expect(used.slice(0, 2)).toEqual([party.limit, party.limit]);
-      expect(used.slice(2)).toEqual([reserved, reserved]);
-
-      const late = await hostAt(CARRIER);
-      for (const host of [waiting, late]) {
-        expect((await host.link("000000")).status).toBe(404);
-        expect((await host.link(await tvCode(HOME))).status).toBe(200);
-      }
+      expect(used).toEqual([
+        party.limit,
+        party.limit,
+        reserved.party,
+        reserved.creator.limit - reserved.party,
+        0,
+      ]);
       // Elsewhere nothing has changed.
       expect(await mistype(await hostAt(HOME))).toBe(party.limit);
+      // The network's tries come back after an hour, those kept for its parties after a day.
+      clock += address.windowMs;
+      expect(await mistype(await hostAt(CARRIER))).toBe(party.limit);
+      expect(await mistype(await hostAt(CARRIER))).toBe(party.limit);
+      expect(await mistype(await hostAt(CARRIER))).toBe(0);
+      clock += reserved.creator.windowMs;
+      for (let i = 0; i < 2; i++) await mistype(await hostAt(CARRIER));
+      expect(await mistype(await hostAt(CARRIER))).toBe(reserved.party);
+    });
+
+    it("never stop a host who scans the TV's QR code", async () => {
+      const host = await hostAt(CARRIER);
+      expect(await mistype(host)).toBe(LINK_LIMITS.party.limit);
+      for (let i = 0; i < 4; i++) await mistype(await hostAt(CARRIER));
+      const refused = await host.link(await tvCode(HOME));
+      expect(refused.status).toBe(429);
+      expect(refused.body.error.message).toMatch(/Scan the QR code on the TV/);
+
+      const tv = (await new Browser(HOME).pair()).body;
+      const other = (await new Browser(HOME).pair()).body;
+      // Another TV's key, or a made-up one, proves nothing, and says nothing about the code.
+      for (const [code, key] of [
+        [tv.code, other.key],
+        [tv.code, ""],
+        ["000000", tv.key],
+      ]) {
+        const wrong = await host.link(code, key);
+        expect(wrong.status).toBe(404);
+        expect(wrong.body.error.code).toBe("no-screen");
+      }
+      expect((await host.link(tv.code, tv.key)).status).toBe(200);
     });
 
     it("say a day when it is the party's own tries that are gone, whatever others did", async () => {
@@ -167,52 +194,59 @@ describeWithPostgres("abuse limits", (database) => {
   });
 
   describe("places for parties", () => {
-    it("always has one for a new host, however many one address holds", async () => {
-      api = server(8);
-      const mine = await hostAt(HOME);
-      await new Browser(HOME).join(mine.code, "Ada");
-      const crowd: Browser[] = [];
-      for (let i = 0; i < 12; i++) {
-        const host = await hostAt(CARRIER);
-        await new Browser(CARRIER).join(host.code);
-        crowd.push(host);
+    it("never come from a playing party, though 60 others share its address", async () => {
+      const store = new DrizzleStore(database());
+      const rooms = service(61);
+      /** A party with a guest, and a song playing. */
+      const play = async () => {
+        const { code, memberId } = await rooms.create("shared");
+        await rooms.join(code, "", null);
+        const { party, version } = (await store.get(code))!;
+        const add = {
+          type: "add",
+          itemId: "i",
+          track: testTrack("a"),
+        } as const;
+        const playing = applyCommand(
+          applyCommand(party, memberId, add, clock),
+          memberId,
+          { type: "start" },
+          clock,
+        );
+        expect(await store.save(version, playing)).not.toBeNull();
+        return { code, memberId };
+      };
+      const mine = await play();
+      const others = [];
+      for (let i = 0; i < 60; i++) others.push(await play());
+      // The stalest of them all, and the others are just as busy: the newcomer is refused.
+      await expect(rooms.create("elsewhere")).rejects.toMatchObject({
+        status: 503,
+        code: "too-many-rooms",
+      });
+      expect(await store.count()).toBe(61);
+
+      // Later only its own host still has it open: any of the others goes first.
+      clock += IN_USE_MS + 60_000;
+      await rooms.view(mine.code, mine.memberId);
+      for (let i = 0; i < 60; i++) {
+        const { code, memberId } = await rooms.create("elsewhere");
+        // The database dates it by the real clock, which is behind this one: seen now, it counts as new.
+        await rooms.view(code, memberId);
       }
-      for (let i = 0; i < 3; i++) await hostAt(`203.0.113.${i}`);
-      expect((await mine.view()).status).toBe(200);
-      const kept = await Promise.all(
-        crowd.map(async (h) => (await h.view()).status === 200),
-      );
-      expect(kept.slice(-KEPT_PER_CREATOR)).not.toContain(false);
-      expect(kept.slice(0, 5)).not.toContain(true);
+      await expect(rooms.create("elsewhere")).rejects.toMatchObject({
+        status: 503,
+      });
+      expect((await store.get(mine.code))?.party.current).not.toBeNull();
+      expect(await store.get(others[0].code)).toBeNull();
     });
 
-    it("says so when every address holds only a few", async () => {
-      api = server(3);
-      for (let i = 0; i < 3; i++) {
-        const host = await hostAt(`203.0.113.${i}`);
-        await new Browser(HOME).join(host.code);
-      }
-      const { status, body } = await new Browser(HOME).create();
-      expect(status).toBe(503);
-      expect(body.error.code).toBe("too-many-rooms");
-    });
-
-    it("keeps a party people are in before those nobody has open", async () => {
-      api = server(6);
-      const used: Browser[] = [];
-      for (let i = 0; i < 6; i++) {
-        const host = await hostAt(CARRIER);
-        await new Browser(CARRIER).join(host.code);
-        used.push(host);
-        clock += 1_000;
-      }
-      clock += UNUSED_LIMIT_MS;
-      // The stalest of them all, but its host is there.
-      const [live, ...left] = used;
-      await live.view();
-      await hostAt(HOME);
-      expect((await live.view()).status).toBe(200);
-      const gone = await left[0].view();
+    it("says what may have happened to a party that is gone", async () => {
+      api = server(1);
+      const host = await hostAt(HOME);
+      clock += IN_USE_MS + 60_000;
+      await hostAt(CARRIER);
+      const gone = await host.view();
       expect(gone.status).toBe(404);
       expect(gone.body.error.message).toMatch(/made room for a new one/);
     });
@@ -354,18 +388,30 @@ describeWithPostgres("abuse limits", (database) => {
 });
 
 describe("the count of wrong TV codes for everyone", () => {
+  const { everyone, party, reserved, ceiling } = LINK_LIMITS;
+  const build = () =>
+    createAbuseLimits({ usage: new MemoryUsageStore(), now: () => 0 });
+
   it("leaves each party its own tries once used up, from any address", async () => {
-    const limits = createAbuseLimits({
-      usage: new MemoryUsageStore(),
-      now: () => 0,
-    });
-    const { everyone, party, reserved } = LINK_LIMITS;
+    const limits = build();
     for (let i = 0; i < everyone.limit; i++)
-      await limits.link(`P${Math.floor(i / party.limit)}`, `address ${i}`);
-    for (let i = 0; i < reserved; i++) await limits.link("NEW", "elsewhere");
-    await expect(limits.link("NEW", "elsewhere")).rejects.toMatchObject({
-      status: 429,
-    });
+      await limits.link(`P${Math.floor(i / party.limit)}`, `a${i}`, `a${i}`);
+    for (let i = 0; i < reserved.party; i++)
+      await limits.link("NEW", "elsewhere", "elsewhere");
+    await expect(
+      limits.link("NEW", "elsewhere", "elsewhere"),
+    ).rejects.toMatchObject({ status: 429 });
+  });
+
+  it("stops at the ceiling, whoever asks, and only counts codes that were wrong", async () => {
+    const limits = build();
+    const refund = await limits.link("FIRST", "first", "first");
+    await refund();
+    for (let i = 0; i < ceiling.limit; i++)
+      await limits.link(`P${i}`, `a${i}`, `a${i}`);
+    await expect(limits.link("NEW", "new", "new")).rejects.toThrow(
+      /Scan the QR code on the TV .* in an hour/,
+    );
   });
 
   it("does not fail a request when a use cannot be given back", async () => {

@@ -1,10 +1,12 @@
-import { isUnused, type Party } from "@/core";
+import { sizeOf, type Party } from "@/core";
 
 /** A stored party, its optimistic-concurrency version (every save adds one) and its last change. */
 export interface StoredParty {
   party: Party;
   version: number;
   updatedAt: Date;
+  /** Hashed address that started it; null or absent when unknown. */
+  creator?: string | null;
   /** Where the player last said it was; kept apart from the party, so saving it changes no version. */
   position?: PlayPosition | null;
   /** When the linked screen (party.screen) last said it was there; null when unknown or no screen. */
@@ -61,17 +63,14 @@ export interface PartyStore {
   /** Deletes parties not changed since `before`; returns how many. */
   deleteIdle(before: Date): Promise<number>;
   /**
-   * Deletes at most `limit` parties that were never used (`isUnused`) and have neither changed nor been
-   * looked at by a member since `before`, stalest first; returns how many.
+   * Deletes at most `limit` parties that are not in use: those neither changed nor looked at (by a member or
+   * the linked screen) since `idleSince`, or, for empty ones (`sizeOf` 0), since `emptyIdleSince`. Empty
+   * ones go first and the fullest last; among equals, the least recently changed first. Returns how many.
    */
-  deleteUnused(before: Date, limit: number): Promise<number>;
-  /**
-   * Deletes at most `limit` parties of addresses that started more than `keep` of those stored: from the
-   * address with the most first, and its least recently changed first. Parties where nobody (member or
-   * linked screen) has been seen since `seenSince` all go before any other. Each address keeps its `keep`
-   * most recently changed ones, and parties with no known creator stay. Returns how many.
-   */
-  deleteCrowding(keep: number, limit: number, seenSince: Date): Promise<number>;
+  deleteLeastUsed(
+    limit: number,
+    since: { idleSince: Date; emptyIdleSince: Date },
+  ): Promise<number>;
   /** Records that these members' browsers were here at `at`. Skips ids that are not in the party (any more). */
   markSeen(code: string, memberIds: string[], at: Date): Promise<void>;
   /**
@@ -122,6 +121,7 @@ export class MemoryStore implements PartyStore {
     return row
       ? structuredClone({
           ...row,
+          creator: this.creators.get(code) ?? null,
           position: this.positions.get(code) ?? null,
           screenHeardAt: this.screenHeardAt(code),
         })
@@ -165,44 +165,27 @@ export class MemoryStore implements PartyStore {
     return idle.length;
   }
 
-  async deleteUnused(before: Date, limit: number) {
-    const unused = [...this.rows]
-      .filter(
-        ([code, row]) =>
-          row.updatedAt < before &&
-          isUnused(row.party) &&
-          !this.seenSince(code, before),
-      )
-      .sort(([, a], [, b]) => a.updatedAt.getTime() - b.updatedAt.getTime())
-      .slice(0, limit);
-    for (const [code] of unused) await this.delete(code);
-    return unused.length;
-  }
-
-  async deleteCrowding(keep: number, limit: number, seenSince: Date) {
-    const held = new Map<string, { code: string; at: number }[]>();
-    for (const [code, creator] of this.creators) {
-      const at = this.rows.get(code)!.updatedAt.getTime();
-      held.set(creator, [...(held.get(creator) ?? []), { code, at }]);
-    }
-    const crowding = [...held.values()]
-      .flatMap((parties) =>
-        parties
-          .sort((a, b) => b.at - a.at)
-          .slice(keep)
-          .map((party) => ({
-            ...party,
-            held: parties.length,
-            live: this.seenSince(party.code, seenSince),
-          })),
-      )
+  async deleteLeastUsed(
+    limit: number,
+    { idleSince, emptyIdleSince }: { idleSince: Date; emptyIdleSince: Date },
+  ) {
+    const leastUsed = [...this.rows]
+      .map(([code, { party, updatedAt }]) => ({
+        code,
+        updatedAt,
+        size: sizeOf(party),
+      }))
+      .filter(({ code, updatedAt, size }) => {
+        const since = size === 0 ? emptyIdleSince : idleSince;
+        return updatedAt < since && !this.seenSince(code, since);
+      })
       .sort(
         (a, b) =>
-          Number(a.live) - Number(b.live) || b.held - a.held || a.at - b.at,
+          a.size - b.size || a.updatedAt.getTime() - b.updatedAt.getTime(),
       )
       .slice(0, limit);
-    for (const { code } of crowding) await this.delete(code);
-    return crowding.length;
+    for (const { code } of leastUsed) await this.delete(code);
+    return leastUsed.length;
   }
 
   async markSeen(code: string, memberIds: string[], at: Date) {

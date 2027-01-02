@@ -30,15 +30,18 @@ export const JOIN_LIMITS = {
 } as const satisfies Record<string, Limit>;
 
 /**
- * Wrong TV codes: six digits are only safe if guessing them is slow. `address` and `everyone` never refuse a
- * host by themselves, because others share them: once either is used up, each party is down to `reserved`
- * wrong codes of its own, which nobody else can use.
+ * Wrong typed TV codes: six digits are only safe if guessing them is slow. Others share `address` and
+ * `everyone`, so they do not refuse a host by themselves: once either is used up, a party still has
+ * `reserved.party` wrong codes, as long as the parties started from the same address have not used
+ * `reserved.creator` between them. Nothing typed gets past `ceiling`. A phone that scans the TV's QR code
+ * brings a key nobody can guess, so none of this applies to it and a host always has that way.
  */
 export const LINK_LIMITS = {
   party: { limit: 10, windowMs: DAY },
-  reserved: 3,
+  reserved: { party: 3, creator: { limit: 6, windowMs: DAY } },
   address: { limit: 20, windowMs: HOUR },
   everyone: { limit: 300, windowMs: HOUR },
+  ceiling: { limit: 2000, windowMs: HOUR },
 } as const;
 
 /** Codes with no party, per address. The code is a party's only secret, so guessing has to be slow. */
@@ -60,8 +63,15 @@ export interface AbuseLimits {
   create(address: string | null): Promise<Refund>;
   /** Counts a newcomer to party `code`; refund it when they did not get in. */
   join(code: string, address: string | null): Promise<Refund>;
-  /** Counts a try at a TV code by the host of party `code`; refund it unless the code was wrong. */
-  link(code: string, address: string | null): Promise<Refund>;
+  /**
+   * Counts a typed TV code from the host of party `code`, which was started from the (hashed) address
+   * `creator`; refund it unless the code was wrong.
+   */
+  link(
+    code: string,
+    address: string | null,
+    creator: string | null,
+  ): Promise<Refund>;
   /** Counts a new TV code. */
   pair(address: string | null): Promise<void>;
   /** Refuses an address that has asked for too many parties that do not exist; counts nothing. */
@@ -129,35 +139,42 @@ export function createAbuseLimits(deps: {
       );
     },
 
-    async link(code, address) {
-      const shared: [string, Limit][] = [
-        ["link:everyone", LINK_LIMITS.everyone],
-      ];
-      if (address !== null)
-        shared.push([`link:address:${address}`, LINK_LIMITS.address]);
-      const taken: string[] = [];
-      for (const [key, limit] of shared)
-        if (await take(key, limit)) taken.push(key);
-      const crowded = taken.length < shared.length;
-
+    async link(code, address, creator) {
       const party = `link:party:${code}`;
-      const { limit, windowMs } = LINK_LIMITS.party;
+      const taken: string[] = [];
+      const allows = async (key: string, limit: Limit) => {
+        const allowed = await take(key, limit);
+        if (allowed) taken.push(key);
+        return allowed;
+      };
+
+      const withinCeiling = await allows("link:ceiling", LINK_LIMITS.ceiling);
+      let crowded = !(await allows("link:everyone", LINK_LIMITS.everyone));
       if (
-        await take(party, {
-          limit: crowded ? LINK_LIMITS.reserved : limit,
-          windowMs,
-        })
+        address !== null &&
+        !(await allows(`link:address:${address}`, LINK_LIMITS.address))
       )
-        return refundOf(party, ...taken);
-      // Refused before the code was looked at, so it uses up nothing that others share.
+        crowded = true;
+      const { limit, windowMs } = LINK_LIMITS.party;
+      const { reserved } = LINK_LIMITS;
+      if (
+        withinCeiling &&
+        (await allows(party, {
+          limit: crowded ? reserved.party : limit,
+          windowMs,
+        })) &&
+        (!crowded ||
+          creator === null ||
+          (await allows(`link:reserved:${creator}`, reserved.creator)))
+      )
+        return refundOf(...taken);
+
+      // Refused before the code was looked at, so it uses up nothing.
       await refundOf(...taken)();
       // The party's own tries last a day, whatever the shared limits do meanwhile.
-      const partyUsedUp =
-        !crowded || (await usage.usedUp(party, limit, new Date(now())));
+      const partyUsedUp = await usage.usedUp(party, limit, new Date(now()));
       throw slowDown(
-        !partyUsedUp
-          ? "There have been a lot of wrong TV codes. Try again in an hour. Until then, the music can play on this device."
-          : "Too many wrong TV codes for this party. Try again tomorrow, or start a new party and link the TV to that.",
+        `There have been too many wrong TV codes. Scan the QR code on the TV with this phone's camera instead, or type a code again ${partyUsedUp ? "tomorrow" : "in an hour"}.`,
       );
     },
 

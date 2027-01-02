@@ -33,6 +33,7 @@ const { start } = await import("./client");
 const waiting = (code: string): ScreenState => ({
   state: "waiting",
   code,
+  key: "abcDEF123_-45678",
   expiresAt: Date.now() + 600_000,
 });
 
@@ -88,7 +89,7 @@ it("asks less often after a few minutes, and stops after an hour until OK", asyn
   await vi.advanceTimersByTimeAsync(0);
   expect($("pair-code").textContent).toBe("482 193");
   expect($("pair-qr").getAttribute("src")).toContain(
-    encodeURIComponent("/link/482193?via=tv"),
+    encodeURIComponent("/link/482193?via=tv&key=abcDEF123_-45678"),
   );
   await vi.advanceTimersByTimeAsync(60_000);
   const firstMinute = api.pairing.mock.calls.length;

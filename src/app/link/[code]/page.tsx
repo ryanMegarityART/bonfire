@@ -6,7 +6,13 @@ export default async function Page({
   searchParams,
 }: PageProps<"/link/[code]">) {
   const { code } = await params;
-  // The TV's QR code adds ?via=tv; a link sent by someone else usually has nothing.
-  const { via } = await searchParams;
-  return <LinkScreen screenCode={code} fromTv={via === "tv"} />;
+  // The TV's QR code adds ?via=tv and a key; a link sent by someone else usually has nothing.
+  const { via, key } = await searchParams;
+  return (
+    <LinkScreen
+      screenCode={code}
+      fromTv={via === "tv"}
+      screenKey={typeof key === "string" ? key : undefined}
+    />
+  );
 }

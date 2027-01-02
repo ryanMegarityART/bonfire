@@ -116,17 +116,13 @@ export interface ServiceDeps {
 export const MAX_ROOMS = 1000;
 
 /**
- * At the cap, a new party first takes the place of the stalest one that was never used and that nobody has
- * had open for this long. Used parties that nobody has had open for this long also go before others.
+ * At the cap, a new party takes the place of one that is not in use. A party with guests or songs counts as in
+ * use for this long after anyone last changed it or had it open, and is never removed to make room before.
  */
-export const UNUSED_LIMIT_MS = 30 * 60 * 1000;
+export const IN_USE_MS = 6 * 60 * 60 * 1000;
 
-/**
- * At the cap with no unused party left, a new one takes the place of the least recently changed party of the
- * address that started the most, parties nobody has open first. Every address keeps this many, so an ordinary host's party always has its
- * full 48 hours.
- */
-export const KEPT_PER_CREATOR = 3;
+/** The same for a party with no guests and no songs, which make room before all others. */
+export const EMPTY_IN_USE_MS = 30 * 60 * 1000;
 
 /** In a full party, a guest with no songs or votes gives up their seat after this long without polling. */
 export const SEAT_IDLE_MS = 5 * 60 * 1000;
@@ -160,6 +156,16 @@ const LOOKUP_ERRORS: Record<LookupFailure, ApiError> = {
     "YouTube isn't answering right now. Try again in a moment.",
   ),
 };
+
+/** What keeps TV codes from being guessed: a proof that the phone scanned the screen, or a limit on tries. */
+export type LinkCheck =
+  /** The phone scanned the screen's QR code: whether what it holds belongs to this screen. */
+  | { scanned: (screenId: string) => boolean }
+  /**
+   * The code was typed: the rate limit, run before the code is looked at. `creator` is the hashed address
+   * that started the party, null when unknown.
+   */
+  | { admit: (creator: string | null) => Promise<void> };
 
 /** The party API, independent of HTTP. Throws ApiError or PartyError with a message for the person. */
 export interface RoomService {
@@ -221,14 +227,14 @@ export interface RoomService {
   pairing(screenId: string): Promise<PairingState | null>;
   /**
    * Moves party `code`'s music to the screen showing `screenCode`, for the host only. The code works once
-   * and only while it is fresh, and is used up only when the party has moved. `admit` (the rate limit on
-   * tries) runs once the caller is known to be the host, before the code is checked.
+   * and only while it is fresh, and is used up only when the party has moved. `check` runs once the caller
+   * is known to be the host.
    */
   linkScreen(
     code: string,
     memberId: string | null,
     screenCode: string,
-    admit?: () => Promise<void>,
+    check?: LinkCheck,
   ): Promise<RoomView>;
 }
 
@@ -343,15 +349,11 @@ export function createRoomService(deps: ServiceDeps): RoomService {
   async function makeSpace(): Promise<void> {
     const over = (await store.count()) - (deps.maxRooms ?? MAX_ROOMS) + 1;
     if (over <= 0) return;
-    const unusedSince = new Date(now() - UNUSED_LIMIT_MS);
-    const unused = await store.deleteUnused(unusedSince, over);
-    if (unused >= over) return;
-    const crowding = await store.deleteCrowding(
-      KEPT_PER_CREATOR,
-      over - unused,
-      unusedSince,
-    );
-    if (unused + crowding < over)
+    const deleted = await store.deleteLeastUsed(over, {
+      idleSince: new Date(now() - IN_USE_MS),
+      emptyIdleSince: new Date(now() - EMPTY_IN_USE_MS),
+    });
+    if (deleted < over)
       throw new ApiError(
         503,
         "too-many-rooms",
@@ -636,17 +638,25 @@ export function createRoomService(deps: ServiceDeps): RoomService {
           };
     },
 
-    async linkScreen(code, memberId, screenCode, admit = async () => {}) {
+    async linkScreen(
+      code,
+      memberId,
+      screenCode,
+      check = { admit: async () => {} },
+    ) {
       // The host's seat first, so a guest who scanned the TV cannot use up its code, nor the tries.
-      requireHost((await load(code)).party, memberId);
-      await admit();
+      const { party, creator } = await load(code);
+      requireHost(party, memberId);
+      if ("admit" in check) await check.admit(creator ?? null);
       const noScreen = new ApiError(
         404,
         "no-screen",
         "No TV is showing that code. Check the code on the TV: it changes every 10 minutes.",
       );
       const screenId = await store.waitingPairing(screenCode, new Date(now()));
-      if (!screenId) throw noScreen;
+      // The same answer for a wrong key as for a wrong code, so it tells nothing about the code.
+      if (!screenId || ("scanned" in check && !check.scanned(screenId)))
+        throw noScreen;
       // The party moves first and the code is used up after, so a party that could not be changed leaves
       // the code working; if someone else used the code in between, the party moves back.
       let before: string | null = null;

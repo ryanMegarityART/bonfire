@@ -8,6 +8,7 @@ import { AddSong } from "@/components/room/add-song";
 import { Notices } from "@/components/room/notices";
 import { OverlayRegion } from "@/components/ui/overlay-region";
 import type { Track } from "@/core";
+import type { TvCode } from "@/lib/screen-code";
 import { useMedia } from "@/lib/use-media";
 import { cn } from "@/lib/utils";
 import type { PlaybackStatus } from "@/player/playback";
@@ -47,7 +48,7 @@ export interface HostViewProps {
    */
   onTakeOver: (() => void) | null;
   /** Moves the music to the TV showing this code. */
-  onLink: (screenCode: string) => Promise<string | null>;
+  onLink: (tv: TvCode) => Promise<string | null>;
   /** Brings the music back from the TV to this browser. */
   onPlayHere: () => Promise<string | null>;
   /** Ends the party for everyone. */
@@ -246,8 +247,8 @@ function Everything({ view, send, add, search, onEnd }: HostViewProps) {
           guests={view.guestList ?? []}
           folded
           onRemove={(memberId) => send({ type: "remove-guest", memberId })}
-          onRemoveWithoutSongs={() =>
-            send({ type: "remove-guests-without-songs" })
+          onRemoveWithoutVotes={() =>
+            send({ type: "remove-guests-without-votes" })
           }
         />
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border pt-5">
